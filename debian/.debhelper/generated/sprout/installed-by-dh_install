@@ -1,0 +1,4 @@
+./src/bin/sprout
+./src/share/sprout/
+./src/etc/sprout/sprout.conf
+./src/etc/kernel/postinst.d/sprout-post-inst

@@ -1,0 +1,143 @@
+#!/bin/sh
+set -e
+
+print_usage() {
+    echo "Usage:"
+    echo "  sprout install <kernel-version>         Install files for specified kernel version"
+    echo "  sprout install -n <kernel-version>      Dry-run install (preview without writing to /boot)"
+    echo "  sprout list-kernels                     List installed kernel versions found in /boot"
+    echo "  sprout list-platforms                   List all available sprout platform configurations"
+    echo "  sprout find-platform                    Probe and print the detected platform based on device-tree"
+    echo
+    echo "Environment:"
+    echo "  /etc/sprout/sprout.conf                 Optional config to specify platform (e.g., SPROUT_PLATFORM=tsimx6)"
+}
+
+list_installed_kernels() {
+    echo "Installed kernels:"
+    for vmlinuz in /boot/vmlinuz-*; do
+        basename "$vmlinuz" | sed 's/^vmlinuz-//'
+    done
+}
+
+list_platforms() {
+    echo "Available sprout platforms:"
+    for conf in /usr/share/sprout/platforms/*/platform.conf; do
+        [ -f "$conf" ] || continue
+        basename "$(dirname "$conf")"
+    done
+}
+
+_find_platform() {
+    [ -r /proc/device-tree/compatible ] || return 1
+    COMPAT=$(tr '\0' '\n' < /proc/device-tree/compatible)
+
+    for conf in /usr/share/sprout/platforms/*/platform.conf; do
+        [ -f "$conf" ] || continue
+        . "$conf"
+        for id in $COMPATIBLE_IDS; do
+            echo "$COMPAT" | grep -q "^$id$" && {
+                basename "$(dirname "$conf")"
+                return 0
+            }
+        done
+    done
+    return 1
+}
+
+find_platform() {
+    echo "[sprout] Probing platform via /proc/device-tree/compatible..." >&2
+    platform=$(_find_platform)
+
+    if [ -n "$platform" ]; then
+        echo "$platform"
+        return 0
+    else
+        echo "[sprout] No matching platform found" >&2
+        return 1
+    fi
+}
+
+kernel_is_installed() {
+    version="$1"
+    [ -e "/boot/vmlinuz-$version" ]
+}
+
+sprout_install() {
+    DRYRUN=0
+    if [ "$1" = "-n" ]; then
+        DRYRUN=1
+        shift
+    fi
+
+    KVER="$1"
+    if [ -z "$KVER" ]; then
+        echo "Missing kernel version. Example: sprout install [-n] 6.9.3-tsimx6"
+        echo
+        list_installed_kernels
+        exit 1
+    fi
+
+    if ! kernel_is_installed "$KVER"; then
+        echo "[sprout] Error: Kernel version '$KVER' is not installed."
+        echo
+        list_installed_kernels
+        exit 1
+    fi
+
+    if [ -f /etc/sprout/sprout.conf ]; then
+        . /etc/sprout/sprout.conf
+    fi
+
+    # Fallback if platform not set or empty
+    if [ -z "$SPROUT_PLATFORM" ]; then
+        SPROUT_PLATFORM=$(find_platform) || {
+            echo "[sprout] Could not determine platform."
+            exit 1
+        }
+    fi
+    echo "[sprout] Using platform: $SPROUT_PLATFORM"
+
+    PLATFORM_CONF="/usr/share/sprout/platforms/$SPROUT_PLATFORM/platform.conf"
+    if [ ! -f "$PLATFORM_CONF" ]; then
+        echo "[sprout] Platform config not found: $PLATFORM_CONF"
+        exit 1
+    fi
+
+    . "$PLATFORM_CONF"
+
+    echo "[sprout] Installing kernel $KVER for platform: $PLATFORM_NAME"
+    TMPDIR=$(mktemp -d -t sprout.XXXXXX)
+
+    if [ -n "$POSTINST_SCRIPT" ] && [ -x "$POSTINST_SCRIPT" ]; then
+        "$POSTINST_SCRIPT" "$KVER" "$TMPDIR"
+    else
+        echo "[sprout] Warning: No postinst script found for platform '$SPROUT_PLATFORM'"
+    fi
+
+    if [ "$DRYRUN" -eq 1 ]; then
+        echo "[sprout] Dry run complete. Files staged in:"
+        ls -l "$TMPDIR"
+        return
+    fi
+
+    echo "[sprout] Copying files to /boot/"
+    cp -v "$TMPDIR/"* /boot/
+
+    echo "[sprout] Done."
+}
+
+main() {
+    cmd="$1"
+    if [ "$#" -gt 0 ]; then shift; fi
+
+    case "$cmd" in
+        install) sprout_install "$@" ;;
+        list-kernels) list_installed_kernels ;;
+        list-platforms) list_platforms ;;
+        find-platform) find_platform ;;
+        *) print_usage ;;
+    esac
+}
+
+main "$@"

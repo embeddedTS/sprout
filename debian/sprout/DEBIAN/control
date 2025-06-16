@@ -1,0 +1,9 @@
+Package: sprout
+Version: 0.1
+Architecture: all
+Maintainer: Mark Featherston <mark@embeddedts.com>
+Installed-Size: 26
+Section: admin
+Priority: optional
+Description: Platform-aware kernel install helper for embeddedTS systems
+ Handles uImage/zImage and DTBs for multiple platforms.

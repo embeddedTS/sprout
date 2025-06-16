@@ -1,0 +1,21 @@
+#!/bin/sh
+# Args: $1 = kernel version, $2 = path to /boot/ staging dir
+
+set -e
+KVER="$1"
+STAGING="$2"
+
+DTB_SRC="/usr/lib/linux-image-$KVER"
+DTB_PATTERNS="imx6ul*ts*.dtb imx6ul*ts*.dtbo"
+
+ln -s "/boot/vmlinuz-$KVER" "$STAGING/zImage"
+ln -s "/boot/initrd.img-$KVER" "$STAGING/initrd.img-$KVER"
+
+# Copy relevant dtb/dtbo files to /boot/
+for pattern in $DTB_PATTERNS; do
+    find "$DTB_SRC" -name "$pattern" -exec cp -v {} "$STAGING/" \;
+done
+
+mkimage -A arm -T script -C none -n 'boot' -d \
+	/usr/share/sprout/common/bootscr.distroboot \
+	"$STAGING/boot.scr"
