@@ -65,6 +65,10 @@ class UkiTest(unittest.TestCase):
         first = self.install()
         image = self.root / 'esp/EFI/Linux' / first['image']
         self.assertEqual(len([s for s in pefile.PE(str(image)).sections if s.Name == b'.dtbauto']), 2)
+        kernel_section = next(s for s in pefile.PE(str(image)).sections if s.Name.rstrip(b'\0') == b'.linux')
+        signed_kernel = self.root / 'signed-kernel'
+        signed_kernel.write_bytes(kernel_section.get_data()[:kernel_section.Misc_VirtualSize])
+        run('sbverify', '--cert', self.root / 'db.crt', signed_kernel)
         addon = Path(str(image) + '.extra.d/50-sprout-dtb.addon.efi')
         dt = next(s.get_data() for s in pefile.PE(str(addon)).sections if s.Name == b'.dtbauto')
         (self.root / 'extracted.dtb').write_bytes(dt)
