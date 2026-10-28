@@ -1,6 +1,6 @@
 [Unit]
 Description=Regenerate Sprout UKI hardware addons
-ConditionPathExists=/etc/sprout/uki.toml
+ConditionPathExists=/etc/sprout/boot.conf
 
 [Service]
 Type=oneshot

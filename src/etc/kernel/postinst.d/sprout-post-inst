@@ -2,13 +2,9 @@
 set -e
 
 # The UKI backend runs after initramfs-tools in zz-sprout-uki.
-if [ -f /etc/sprout/uki.toml ]; then
-    if /usr/libexec/sprout/uki --enabled; then
-        exit 0
-    else
-        status=$?
-        [ "$status" -eq 77 ] || exit "$status"
-    fi
+# The image-wide Sprout policy chooses UKI or the legacy platform installer.
+if [ "$(/usr/libexec/sprout/uki --mode)" = "efi-uki" ]; then
+    exec /usr/bin/sprout uki-install "$1"
 fi
 KVER="$1"
 

@@ -65,13 +65,9 @@ kernel_is_installed() {
 }
 
 sprout_install() {
-    if [ -f /etc/sprout/uki.toml ]; then
-        if /usr/libexec/sprout/uki --enabled; then
-            exec /usr/libexec/sprout/uki "$@"
-        else
-            status=$?
-            [ "$status" -eq 77 ] || exit "$status"
-        fi
+    mode=$(/usr/libexec/sprout/uki --mode)
+    if [ "$mode" = "efi-uki" ]; then
+        exec /usr/libexec/sprout/uki "$@"
     fi
     DRYRUN=0
     if [ "$1" = "-n" ]; then
@@ -100,10 +96,28 @@ sprout_install() {
 
     # Fallback if platform not set or empty
     if [ -z "$SPROUT_PLATFORM" ]; then
-        SPROUT_PLATFORM=$(find_platform) || {
-            echo "[sprout] Could not determine platform."
+        SPROUT_PLATFORM=$(find_platform) || SPROUT_PLATFORM=""
+    fi
+    SPROUT_LEGACY_CMDLINE=$(/usr/libexec/sprout/uki --legacy-cmdline)
+    export SPROUT_LEGACY_CMDLINE
+    if [ -z "$SPROUT_PLATFORM" ]; then
+        POSTINST_SCRIPT="/usr/share/sprout/common/postinst.distroboot"
+        if [ ! -x "$POSTINST_SCRIPT" ]; then
+            echo "[sprout] No matching platform; generic distroboot installer is missing." >&2
             exit 1
-        }
+        fi
+        echo "[sprout] Using generic U-Boot distroboot installer"
+        TMPDIR=$(mktemp -d -t sprout.XXXXXX)
+        "$POSTINST_SCRIPT" "$KVER" "$TMPDIR"
+        if [ "$DRYRUN" -eq 1 ]; then
+            echo "[sprout] Dry run complete. Files staged in:"
+            ls -l "$TMPDIR"
+            return
+        fi
+        echo "[sprout] Copying files to /boot/"
+        cp -v "$TMPDIR/"* /boot/
+        echo "[sprout] Done."
+        return
     fi
     echo "[sprout] Using platform: $SPROUT_PLATFORM"
 

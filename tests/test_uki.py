@@ -36,9 +36,9 @@ class UkiTest(unittest.TestCase):
         (r / 'overlays').write_text(f'# ordered\n{r}/first.dtb\n{r}/second.dtb\n')
         run('openssl', 'req', '-new', '-x509', '-newkey', 'rsa:2048', '-nodes',
             '-subj', '/CN=Sprout test/', '-keyout', r / 'db.key', '-out', r / 'db.crt', '-days', '1')
-        self.config = dict(enabled=True, compatible='sprout,test', dtbs=str(r / 'dtbs'),
+        self.config = dict(mode='efi-uki', compatible='sprout,test', dtbs=str(r / 'dtbs'),
                            overlays=str(r / 'overlays'), cmdline=str(r / 'cmdline'),
-                           os_release=str(r / 'os-release'), boot_root=str(r / 'esp'),
+                           os_release=str(r / 'os-release'), efi_mount=str(r / 'esp'),
                            private_key=str(r / 'db.key'), certificate=str(r / 'db.crt'))
         self.save_config()
 
@@ -48,10 +48,10 @@ class UkiTest(unittest.TestCase):
         run('dtc', '-@', '-I', 'dts', '-O', 'dtb', '-o', src.with_suffix('.dtb'), src)
 
     def save_config(self):
-        (self.root / 'uki.toml').write_text('\n'.join(f'{k} = {json.dumps(v)}' for k, v in self.config.items()))
+        (self.root / 'boot.conf').write_text('\n'.join(f'{k} = {json.dumps(v)}' for k, v in self.config.items()))
 
     def install(self, success=True):
-        p = subprocess.run([str(HELPER), '--config', str(self.root / 'uki.toml'), '1.0',
+        p = subprocess.run([str(HELPER), '--config', str(self.root / 'boot.conf'), '1.0',
                             str(self.root / 'kernel'), str(self.root / 'initrd')], capture_output=True)
         self.assertEqual(p.returncode == 0, success, p.stdout.decode() + p.stderr.decode())
         if success:

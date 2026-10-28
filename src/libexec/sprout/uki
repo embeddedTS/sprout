@@ -15,7 +15,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
-import tomllib
+try:
+    import tomllib
+except ModuleNotFoundError:  # Debian 11 / Ubuntu 22.04 Python
+    import tomli as tomllib
 
 
 def run(*args, capture=False):
@@ -70,24 +73,34 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
     dtb_list = Path(cfg.get('dtbs', '/etc/sprout/dtbs.list'))
     overlay_list = Path(cfg.get('overlays', '/etc/sprout/overlays.list'))
     dtbs = listed(dtb_list, version)
+    if not dtbs:
+        tree = Path(f'/usr/lib/linux-image-{version}')
+        dtbs = sorted(tree.rglob('*.dtb')) if tree.is_dir() else []
     overlays = listed(overlay_list, version)
     if not dtbs:
-        raise ValueError('At least one base DTB is required')
-    # Cross-image installs explicitly supply the firmware's first compatible.
+        raise ValueError('No base DTBs found; populate /etc/sprout/dtbs.list')
+    # Offline image builds have no firmware tree. Embed every board DTB and
+    # let systemd-stub select the one matching firmware at boot.
     fw_compat = cfg.get('compatible')
     if not fw_compat:
-        fw_compat = Path('/sys/firmware/devicetree/base/compatible').read_bytes().split(b'\0')[0].decode()
+        compatible_file = Path('/sys/firmware/devicetree/base/compatible')
+        if compatible_file.is_file():
+            fw_compat = compatible_file.read_bytes().split(b'\0')[0].decode()
     candidates = [(p, compatible(p)) for p in dtbs]
-    selected = next((p for p, c in candidates if c == fw_compat), None)
-    if selected is None:
+    selected = next((p for p, c in candidates if fw_compat and c == fw_compat), None)
+    if fw_compat and selected is None:
         raise ValueError(f'No base DTB matches first firmware compatible {fw_compat!r}')
+    if overlays and selected is None:
+        raise ValueError('Cannot apply configured overlays without a selected platform DTB; set compatible in boot.conf')
     if len({c for _, c in candidates}) != len(candidates):
         raise ValueError('Ambiguous base DTBs: duplicate first compatible')
     key = cfg.get('private_key')
     cert = cfg.get('certificate')
     if bool(key) != bool(cert):
         raise ValueError('Set both private_key and certificate')
-    if not key and not cfg.get('allow_unsigned', False):
+    secureboot_variable = Path('/sys/firmware/efi/efivars/SecureBoot-8be4df61-93ca-11d2-aa0d-00e098032b8c')
+    secureboot_enabled = secureboot_variable.is_file() and secureboot_variable.read_bytes()[4:5] == bytes([1])
+    if not key and (secureboot_enabled or not cfg.get('allow_unsigned', True)):
         raise ValueError('Signing key required (allow_unsigned=true is only for development)')
     if key and (not Path(key).is_file() or not Path(cert).is_file()):
         raise ValueError('Configured signing key/certificate is missing; refusing unsigned fallback')
@@ -103,7 +116,7 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
                        certificate=digest(cert) if cert else None,
                        ukify=run(ukify, '--version', capture=True))
     base_id = fingerprint(base_inputs)
-    inputs = dict(base=base_id, compatible=fw_compat, selected=str(selected),
+    inputs = dict(base=base_id, compatible=fw_compat, selected=str(selected) if selected else None,
                   overlays=[{'path': str(p), 'sha256': digest(p)} for p in overlays],
                   overlay_list=digest(overlay_list), dtb_list=digest(dtb_list),
                   config=digest(config_path), addon_stub=digest(addon_stub))
@@ -115,7 +128,7 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
         watched.append(Path(cert))
     expected = {p: digest(p) for p in watched}
     generation = fingerprint(inputs)[:24]
-    boot = Path(cfg.get('boot_root', '/boot/efi'))
+    boot = Path(cfg.get('efi_mount', '/boot/efi'))
     linux = boot / 'EFI/Linux'
     entries = boot / 'loader/entries'
     manifests = boot / 'sprout'
@@ -154,6 +167,7 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
                 run('sbverify', '--cert', cert, base)
             addon = None
             if overlays:
+                assert selected is not None
                 merged = staging / 'merged.dtb'
                 make_addon(selected, overlays, merged)
                 addon = extra / '50-sprout-dtb.addon.efi'
@@ -187,8 +201,9 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--config', type=Path, default=Path('/etc/sprout/uki.toml'))
-    parser.add_argument('--enabled', action='store_true')
+    parser.add_argument('--config', type=Path, default=Path('/etc/sprout/boot.conf'))
+    parser.add_argument('--mode', action='store_true')
+    parser.add_argument('--legacy-cmdline', action='store_true')
     parser.add_argument('--refresh', action='store_true')
     parser.add_argument('--remove', action='store_true')
     parser.add_argument('version', nargs='?')
@@ -197,9 +212,16 @@ def main():
     args = parser.parse_args()
     with args.config.open('rb') as f:
         cfg = tomllib.load(f)
-    if args.enabled:
-        sys.exit(0 if cfg.get('enabled', False) else 77)
-    if not cfg.get('enabled', False):
+    mode = cfg.get('mode', 'efi-uki')
+    if mode not in ('efi-uki', 'legacy'):
+        raise ValueError(f'Unsupported Sprout boot mode: {mode!r}')
+    if args.mode:
+        print(mode)
+        return
+    if args.legacy_cmdline:
+        print(cfg.get('legacy_cmdline', ''))
+        return
+    if mode != 'efi-uki':
         return
     if args.refresh:
         for kernel in sorted(Path('/boot').glob('vmlinuz-*')):
@@ -210,7 +232,7 @@ def main():
         if not re.fullmatch(r'[A-Za-z0-9_.+-]+', args.version):
             raise ValueError('Unsafe kernel version')
         # Retain old payloads for recovery, but stop advertising the removed kernel.
-        boot = Path(cfg.get('boot_root', '/boot/efi'))
+        boot = Path(cfg.get('efi_mount', '/boot/efi'))
         with open(boot / '.sprout.lock', 'w') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX)
             (boot / 'loader/entries' / f'sprout-{args.version}.conf').unlink(missing_ok=True)

@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 # Opt-in; the legacy platform installer remains independent.
-[ -f /etc/sprout/uki.toml ] || exit 0
+[ -f /etc/sprout/boot.conf ] || exit 0
 case "$1" in
     add)
         version="$2"

@@ -1,4 +1,4 @@
-sprout (0.2) unstable; urgency=medium
+sprout (0.3) unstable; urgency=medium
 
   * Prototype signed ARM64 UKIs with independently signed DeviceTree addons.
   * Preserve ordered DTBO inputs and integrate kernel-install regeneration.

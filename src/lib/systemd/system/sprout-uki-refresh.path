@@ -2,7 +2,7 @@
 Description=Watch Sprout hardware customization inputs
 
 [Path]
-PathChanged=/etc/sprout/uki.toml
+PathChanged=/etc/sprout/boot.conf
 PathChanged=/etc/sprout/dtbs.list
 PathChanged=/etc/sprout/overlays.list
 PathChanged=/etc/sprout/dtbs
