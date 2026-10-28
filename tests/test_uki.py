@@ -119,6 +119,18 @@ class UkiTest(unittest.TestCase):
         self.install(success=False)
         self.assertFalse((self.root / 'esp').exists())
 
+    def test_unmatched_firmware_compatible_without_overlays_uses_firmware_dtb(self):
+        self.config['compatible'] = 'qemu,dynamic-board'
+        (self.root / 'overlays').write_text('')
+        self.save_config()
+        result = self.install()
+        self.assertIsNone(result['addon_sha256'])
+        self.assertTrue((self.root / 'esp/EFI/Linux' / result['image']).is_file())
+
+        # Overlays still need a matching base DTB for the merged addon.
+        (self.root / 'overlays').write_text('board.dtbo\n')
+        self.install(success=False)
+
     def test_remove_overlays_leaves_no_stale_addon(self):
         first = self.install()
         (self.root / 'overlays').write_text('')

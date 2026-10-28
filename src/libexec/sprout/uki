@@ -88,8 +88,10 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
             fw_compat = compatible_file.read_bytes().split(b'\0')[0].decode()
     candidates = [(p, compatible(p)) for p in dtbs]
     selected = next((p for p, c in candidates if fw_compat and c == fw_compat), None)
-    if fw_compat and selected is None:
-        raise ValueError(f'No base DTB matches first firmware compatible {fw_compat!r}')
+    # If there are no overlays to merge, let systemd-stub select from all
+    # embedded DTBs at boot. A platform such as QEMU may provide a runtime DTB
+    # for which the kernel package has no matching static board DTB; in that
+    # case the firmware-provided tree remains available to the kernel.
     if overlays and selected is None:
         raise ValueError('Cannot apply configured overlays without a selected platform DTB; set compatible in boot.conf')
     if len({c for _, c in candidates}) != len(candidates):
