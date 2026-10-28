@@ -9,8 +9,9 @@ while platform-specific data (such as DTBs) remains input to that policy.
 ## EFI UKI configuration
 
 EFI UKI mode requires systemd's UKI tools and EFI stubs, `device-tree-compiler`,
-Python 3.11 or newer, and an EFI System Partition mounted at `/boot/efi` by
-default. Firmware must support EFI and provide a root `compatible`. U-Boot can
+Python 3 and `python3-tomli`, and an EFI System Partition mounted at
+`/boot/efi` by default. Firmware must support EFI and provide a root
+`compatible`. U-Boot can
 provide these interfaces when built with EFI support.
 
 `/etc/sprout/boot.conf` is a TOML file:
