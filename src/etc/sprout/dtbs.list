@@ -1,0 +1,3 @@
+# One absolute DTB path per line, in UKI selection order.
+# {version} expands to the installed kernel version.
+# /usr/lib/linux-image-{version}/vendor/board.dtb

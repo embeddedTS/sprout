@@ -1,0 +1,14 @@
+#!/bin/sh
+set -eu
+# Opt-in; the legacy platform installer remains independent.
+[ -f /etc/sprout/boot.conf ] || exit 0
+case "$1" in
+    add)
+        version="$2"
+        shift 3
+        exec /usr/libexec/sprout/uki "$version" "$@"
+        ;;
+    remove)
+        exec /usr/libexec/sprout/uki --remove "$2"
+        ;;
+esac
