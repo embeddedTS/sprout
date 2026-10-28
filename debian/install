@@ -8,3 +8,11 @@ src/etc/sprout/sprout.conf                  etc/sprout/
 
 # Hook for kernel installation
 src/etc/kernel/postinst.d/sprout-post-inst etc/kernel/postinst.d/
+src/libexec/sprout/uki usr/libexec/sprout/
+src/lib/kernel/install.d/95-sprout.install usr/lib/kernel/install.d/
+src/etc/sprout/uki.toml etc/sprout/
+src/etc/sprout/dtbs.list etc/sprout/
+src/etc/sprout/overlays.list etc/sprout/
+src/etc/kernel/postinst.d/zz-sprout-uki etc/kernel/postinst.d/
+src/etc/initramfs/post-update.d/sprout-uki etc/initramfs/post-update.d/
+src/lib/systemd/system/* usr/lib/systemd/system/

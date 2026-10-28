@@ -1,0 +1,12 @@
+[Unit]
+Description=Watch Sprout hardware customization inputs
+
+[Path]
+PathChanged=/etc/sprout/uki.toml
+PathChanged=/etc/sprout/dtbs.list
+PathChanged=/etc/sprout/overlays.list
+PathChanged=/etc/sprout/dtbs
+PathChanged=/etc/sprout/overlays
+
+[Install]
+WantedBy=multi-user.target

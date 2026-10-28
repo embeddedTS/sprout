@@ -1,6 +1,15 @@
 #!/bin/sh
 set -e
 
+# The UKI backend runs after initramfs-tools in zz-sprout-uki.
+if [ -f /etc/sprout/uki.toml ]; then
+    if /usr/libexec/sprout/uki --enabled; then
+        exit 0
+    else
+        status=$?
+        [ "$status" -eq 77 ] || exit "$status"
+    fi
+fi
 KVER="$1"
 
 if [ -x /usr/bin/sprout ]; then

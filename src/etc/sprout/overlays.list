@@ -1,0 +1,4 @@
+# One absolute DTBO path per line, applied in exactly this order.
+# Keep source DTBOs here; run kernel-install add again after changing this list
+# or DTBO contents. Do not modify generated .addon.efi files.
+# /etc/sprout/overlays/expansion.dtbo

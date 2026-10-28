@@ -3,6 +3,7 @@ set -e
 
 print_usage() {
     echo "Usage:"
+    echo "  sprout uki-install <version> [kernel [initrd...]]  Build UKI and DT addon"
     echo "  sprout install <kernel-version>         Install files for specified kernel version"
     echo "  sprout install -n <kernel-version>      Dry-run install (preview without writing to /boot)"
     echo "  sprout list-kernels                     List installed kernel versions found in /boot"
@@ -64,6 +65,14 @@ kernel_is_installed() {
 }
 
 sprout_install() {
+    if [ -f /etc/sprout/uki.toml ]; then
+        if /usr/libexec/sprout/uki --enabled; then
+            exec /usr/libexec/sprout/uki "$@"
+        else
+            status=$?
+            [ "$status" -eq 77 ] || exit "$status"
+        fi
+    fi
     DRYRUN=0
     if [ "$1" = "-n" ]; then
         DRYRUN=1
@@ -132,6 +141,8 @@ main() {
     if [ "$#" -gt 0 ]; then shift; fi
 
     case "$cmd" in
+        uki-refresh) exec /usr/libexec/sprout/uki --refresh "$@" ;;
+        uki-install) exec /usr/libexec/sprout/uki "$@" ;;
         install) sprout_install "$@" ;;
         list-kernels) list_installed_kernels ;;
         list-platforms) list_platforms ;;

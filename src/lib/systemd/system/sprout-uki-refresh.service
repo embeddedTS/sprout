@@ -1,0 +1,7 @@
+[Unit]
+Description=Regenerate Sprout UKI hardware addons
+ConditionPathExists=/etc/sprout/uki.toml
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/sprout uki-refresh

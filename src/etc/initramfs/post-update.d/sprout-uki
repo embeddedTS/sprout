@@ -1,0 +1,11 @@
+#!/bin/sh
+set -eu
+[ -f /etc/sprout/uki.toml ] || exit 0
+if /usr/libexec/sprout/uki --enabled; then
+    :
+else
+    status=$?
+    [ "$status" -eq 77 ] && exit 0
+    exit "$status"
+fi
+exec kernel-install add "$1" "/boot/vmlinuz-$1" "$2"

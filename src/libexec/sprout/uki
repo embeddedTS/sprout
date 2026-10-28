@@ -1,0 +1,225 @@
+#!/usr/bin/python3
+"""Install a base UKI and a separately signed, merged DeviceTree addon.
+
+The merge backend consumes the ordered overlay list. A future native-DTBO addon
+backend can replace make_addon() without changing configuration or hooks.
+"""
+import argparse
+import fcntl
+import hashlib
+import json
+import os
+from pathlib import Path
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import tomllib
+
+
+def run(*args, capture=False):
+    return subprocess.run([str(a) for a in args], check=True, text=True,
+                          stdout=subprocess.PIPE if capture else None).stdout
+
+
+def digest(path):
+    with open(path, 'rb') as f:
+        return hashlib.file_digest(f, 'sha256').hexdigest()
+
+
+def fingerprint(value):
+    return hashlib.sha256(json.dumps(value, sort_keys=True).encode()).hexdigest()
+
+
+def listed(path, version):
+    """One literal path per line; blank lines and full-line comments ignored."""
+    return [Path(line.strip().replace('{version}', version))
+            for line in path.read_text().splitlines()
+            if line.strip() and not line.lstrip().startswith('#')]
+
+
+def compatible(path):
+    return run('fdtget', '-t', 's', path, '/', 'compatible', capture=True).split()[0]
+
+
+def make_addon(selected, overlays, merged):
+    # Keep original DTBs/DTBOs untouched. fdtoverlay applies arguments in order.
+    run('fdtoverlay', '-i', selected, '-o', merged, *overlays)
+    if compatible(merged) != compatible(selected):
+        raise ValueError('Overlays must not change the first root compatible')
+
+
+def atomic_text(path, text):
+    with tempfile.NamedTemporaryFile(mode='w', dir=path.parent, delete=False) as f:
+        tmp = Path(f.name)
+        try:
+            f.write(text)
+            f.flush()
+            os.fsync(f.fileno())
+            os.replace(tmp, path)
+        finally:
+            tmp.unlink(missing_ok=True)
+
+
+def install(cfg, config_path, version, kernel=None, initrds=None):
+    if not re.fullmatch(r'[A-Za-z0-9_.+-]+', version):
+        raise ValueError('Unsafe kernel version')
+    kernel = Path(kernel or f'/boot/vmlinuz-{version}')
+    initrds = [Path(p) for p in (initrds or [f'/boot/initrd.img-{version}'])]
+    dtb_list = Path(cfg.get('dtbs', '/etc/sprout/dtbs.list'))
+    overlay_list = Path(cfg.get('overlays', '/etc/sprout/overlays.list'))
+    dtbs = listed(dtb_list, version)
+    overlays = listed(overlay_list, version)
+    if not dtbs:
+        raise ValueError('At least one base DTB is required')
+    # Cross-image installs explicitly supply the firmware's first compatible.
+    fw_compat = cfg.get('compatible')
+    if not fw_compat:
+        fw_compat = Path('/sys/firmware/devicetree/base/compatible').read_bytes().split(b'\0')[0].decode()
+    candidates = [(p, compatible(p)) for p in dtbs]
+    selected = next((p for p, c in candidates if c == fw_compat), None)
+    if selected is None:
+        raise ValueError(f'No base DTB matches first firmware compatible {fw_compat!r}')
+    if len({c for _, c in candidates}) != len(candidates):
+        raise ValueError('Ambiguous base DTBs: duplicate first compatible')
+    key = cfg.get('private_key')
+    cert = cfg.get('certificate')
+    if bool(key) != bool(cert):
+        raise ValueError('Set both private_key and certificate')
+    if not key and not cfg.get('allow_unsigned', False):
+        raise ValueError('Signing key required (allow_unsigned=true is only for development)')
+    if key and (not Path(key).is_file() or not Path(cert).is_file()):
+        raise ValueError('Configured signing key/certificate is missing; refusing unsigned fallback')
+    ukify = cfg.get('ukify', '/usr/lib/systemd/ukify')
+    stub = Path(cfg.get('stub', '/usr/lib/systemd/boot/efi/linuxaa64.efi.stub'))
+    addon_stub = Path(cfg.get('addon_stub', '/usr/lib/systemd/boot/efi/addonaa64.efi.stub'))
+    cmdline = Path(cfg.get('cmdline', '/etc/kernel/cmdline'))
+    osrel = Path(cfg.get('os_release', '/etc/os-release'))
+    base_inputs = dict(version=version, kernel=digest(kernel),
+                       initrds=[digest(p) for p in initrds],
+                       dtbs=[digest(p) for p in dtbs], stub=digest(stub),
+                       cmdline=digest(cmdline), os_release=digest(osrel),
+                       certificate=digest(cert) if cert else None,
+                       ukify=run(ukify, '--version', capture=True))
+    base_id = fingerprint(base_inputs)
+    inputs = dict(base=base_id, compatible=fw_compat, selected=str(selected),
+                  overlays=[{'path': str(p), 'sha256': digest(p)} for p in overlays],
+                  overlay_list=digest(overlay_list), dtb_list=digest(dtb_list),
+                  config=digest(config_path), addon_stub=digest(addon_stub))
+    # Reject concurrent input edits rather than publishing artifacts with an
+    # inaccurate provenance manifest. Private key material is never recorded.
+    watched = [kernel, *initrds, *dtbs, *overlays, stub, addon_stub, cmdline,
+               osrel, dtb_list, overlay_list, config_path]
+    if cert:
+        watched.append(Path(cert))
+    expected = {p: digest(p) for p in watched}
+    generation = fingerprint(inputs)[:24]
+    boot = Path(cfg.get('boot_root', '/boot/efi'))
+    linux = boot / 'EFI/Linux'
+    entries = boot / 'loader/entries'
+    manifests = boot / 'sprout'
+    for directory in (linux, entries, manifests):
+        directory.mkdir(parents=True, exist_ok=True)
+    name = f'sprout-{version}-{generation}.efi'
+    entry = entries / f'sprout-{version}.conf'
+    previous = manifests / f'{version}.json'
+    # Serialize kernel hooks and administrator refreshes across kernels.
+    with open(boot / '.sprout.lock', 'w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        with tempfile.TemporaryDirectory(prefix='.sprout-', dir=linux) as tmp:
+            staging = Path(tmp)
+            base = staging / name
+            extra = staging / f'{name}.extra.d'
+            extra.mkdir()
+            sign = (['--secureboot-private-key', key, '--secureboot-certificate', cert,
+                     '--signtool', 'sbsign'] if key else [])
+            common = [ukify, '--config=/dev/null', '--efi-arch=aa64', '--uname', version]
+            old = json.loads(previous.read_text()) if previous.exists() else {}
+            old_base = linux / old.get('image', 'nonexistent')
+            if (old.get('base_id') == base_id and old_base.is_file()
+                    and digest(old_base) == old.get('image_sha256')):
+                shutil.copyfile(old_base, base)
+                print('[sprout] Reusing unchanged signed base UKI', flush=True)
+            else:
+                args = [*common, '--stub', stub, '--no-sign-kernel', '--linux', kernel, '--cmdline', '@' + str(cmdline),
+                        '--os-release', '@' + str(osrel)]
+                for initrd in initrds:
+                    args += ['--initrd', initrd]
+                for dtb in dtbs:
+                    args += ['--devicetree-auto', dtb]
+                run(*args, *sign, '--output', base, 'build')
+            if key:
+                run('sbverify', '--cert', cert, base)
+            addon = None
+            if overlays:
+                merged = staging / 'merged.dtb'
+                make_addon(selected, overlays, merged)
+                addon = extra / '50-sprout-dtb.addon.efi'
+                # .dtbauto also restricts the replacement DTB to its board.
+                run(*common, '--stub', addon_stub, '--devicetree-auto', merged, *sign, '--output', addon, 'build')
+                if key:
+                    run('sbverify', '--cert', cert, addon)
+            if any(digest(p) != sha for p, sha in expected.items()):
+                raise ValueError('Inputs changed during installation; retry after edits finish')
+            record = dict(inputs=inputs, base_id=base_id, image=name,
+                          image_sha256=digest(base),
+                          addon_sha256=digest(addon) if addon else None,
+                          signed=bool(key))
+            # Publish addon before base, and select the generation only last.
+            # Existing boot entries and their complete generations survive failure.
+            target_extra = linux / extra.name
+            if target_extra.exists():
+                # Reinstallation of identical inputs: replace the single addon atomically.
+                if addon:
+                    os.replace(addon, target_extra / addon.name)
+            else:
+                os.replace(extra, target_extra)
+            os.replace(base, linux / name)
+            os.sync()
+            atomic_text(entry, f'title Sprout Linux {version}\nversion {version}\nefi /EFI/Linux/{name}\n')
+            atomic_text(previous, json.dumps(record, indent=2) + '\n')
+            os.sync()
+            print(f'[sprout] Installed {linux / name}', flush=True)
+            print(f'[sprout] Selected DTB: {selected}; overlays: {len(overlays)}; signed: {bool(key)}', flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--config', type=Path, default=Path('/etc/sprout/uki.toml'))
+    parser.add_argument('--enabled', action='store_true')
+    parser.add_argument('--refresh', action='store_true')
+    parser.add_argument('--remove', action='store_true')
+    parser.add_argument('version', nargs='?')
+    parser.add_argument('kernel', nargs='?')
+    parser.add_argument('initrd', nargs='*')
+    args = parser.parse_args()
+    with args.config.open('rb') as f:
+        cfg = tomllib.load(f)
+    if args.enabled:
+        sys.exit(0 if cfg.get('enabled', False) else 77)
+    if not cfg.get('enabled', False):
+        return
+    if args.refresh:
+        for kernel in sorted(Path('/boot').glob('vmlinuz-*')):
+            install(cfg, args.config, kernel.name.removeprefix('vmlinuz-'))
+    elif not args.version:
+        parser.error('kernel version is required')
+    elif args.remove:
+        if not re.fullmatch(r'[A-Za-z0-9_.+-]+', args.version):
+            raise ValueError('Unsafe kernel version')
+        # Retain old payloads for recovery, but stop advertising the removed kernel.
+        boot = Path(cfg.get('boot_root', '/boot/efi'))
+        with open(boot / '.sprout.lock', 'w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            (boot / 'loader/entries' / f'sprout-{args.version}.conf').unlink(missing_ok=True)
+    else:
+        install(cfg, args.config, args.version, args.kernel, args.initrd)
+
+
+if __name__ == '__main__':
+    try:
+        main()
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        print(f'[sprout] UKI installation failed: {exc}', file=sys.stderr)
+        sys.exit(1)

@@ -1,0 +1,10 @@
+# Opt-in UKI backend; requires systemd-ukify and systemd-boot-efi >= 257.
+enabled = false
+# dtbs = "/etc/sprout/dtbs.list"
+# overlays = "/etc/sprout/overlays.list"
+# cmdline = "/etc/kernel/cmdline"
+# boot_root = "/boot/efi"
+# private_key = "/etc/sprout/keys/db.key"
+# certificate = "/etc/sprout/keys/db.crt"
+# compatible = "linux,dummy-virt" # Only for offline/cross-image installation
+# allow_unsigned = false
