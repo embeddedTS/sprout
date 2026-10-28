@@ -24,7 +24,7 @@ class UkiTest(unittest.TestCase):
         self.addCleanup(self.tmp.cleanup)
         self.root = Path(self.tmp.name)
         r = self.root
-        (r / 'kernel').write_bytes(b'test kernel payload')
+        (r / 'kernel').write_bytes(Path('/usr/lib/systemd/boot/efi/linuxaa64.efi.stub').read_bytes())
         (r / 'initrd').write_bytes(b'test initrd payload')
         (r / 'cmdline').write_text('console=ttyAMA0')
         (r / 'os-release').write_text('ID=sprout-test\n')
@@ -81,7 +81,8 @@ class UkiTest(unittest.TestCase):
 
     def test_changed_kernel_and_base_dtb(self):
         first = self.install()
-        (self.root / 'kernel').write_bytes(b'updated kernel')
+        kernel = self.root / 'kernel'
+        kernel.write_bytes(kernel.read_bytes() + b'updated kernel')
         second = self.install()
         self.assertNotEqual(first['base_id'], second['base_id'])
         self.compile('base', '/dts-v1/; / { compatible = "sprout,test"; revision = <2>; };')

@@ -84,7 +84,9 @@ line, os-release and all board DTBs. It then merges the platform's matching DTB
 with the configured overlays using `fdtoverlay` and packages that complete tree
 in a small addon `.dtbauto` section. The board match also prevents loading that
 addon on a different board. Both artifacts contain `.uname` and are signed
-separately with the configured key. `sbverify` checks each signature before
+separately with the configured key. The embedded kernel is also signed with
+that key because U-Boot verifies it again when the stub calls LoadImage;
+trusting only the outer UKI is insufficient in that flow. `sbverify` checks each signature before
 publication. The original DTBs, DTBOs and lists are never modified.
 
 Source contents are hashed on every invocation, including kernel, initrds,

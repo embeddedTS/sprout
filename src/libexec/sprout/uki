@@ -96,7 +96,7 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
     addon_stub = Path(cfg.get('addon_stub', '/usr/lib/systemd/boot/efi/addonaa64.efi.stub'))
     cmdline = Path(cfg.get('cmdline', '/etc/kernel/cmdline'))
     osrel = Path(cfg.get('os_release', '/etc/os-release'))
-    base_inputs = dict(version=version, kernel=digest(kernel),
+    base_inputs = dict(format_revision=2, version=version, kernel=digest(kernel),
                        initrds=[digest(p) for p in initrds],
                        dtbs=[digest(p) for p in dtbs], stub=digest(stub),
                        cmdline=digest(cmdline), os_release=digest(osrel),
@@ -142,7 +142,8 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
                 shutil.copyfile(old_base, base)
                 print('[sprout] Reusing unchanged signed base UKI', flush=True)
             else:
-                args = [*common, '--stub', stub, '--no-sign-kernel', '--linux', kernel, '--cmdline', '@' + str(cmdline),
+                args = [*common, '--stub', stub,
+                        '--sign-kernel' if key else '--no-sign-kernel', '--linux', kernel, '--cmdline', '@' + str(cmdline),
                         '--os-release', '@' + str(osrel)]
                 for initrd in initrds:
                     args += ['--initrd', initrd]
