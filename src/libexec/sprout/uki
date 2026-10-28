@@ -94,7 +94,7 @@ def install(cfg, config_path, version, kernel=None, initrds=None):
     # case the firmware-provided tree remains available to the kernel.
     if overlays and selected is None:
         raise ValueError('Cannot apply configured overlays without a selected platform DTB; set compatible in boot.conf')
-    if len({c for _, c in candidates}) != len(candidates):
+    if overlays and len({c for _, c in candidates}) != len(candidates):
         raise ValueError('Ambiguous base DTBs: duplicate first compatible')
     key = cfg.get('private_key')
     cert = cfg.get('certificate')

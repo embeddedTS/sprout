@@ -121,6 +121,10 @@ class UkiTest(unittest.TestCase):
 
     def test_unmatched_firmware_compatible_without_overlays_uses_firmware_dtb(self):
         self.config['compatible'] = 'qemu,dynamic-board'
+        # Some kernel packages contain duplicate first compatibles for board
+        # DTBs. ukify includes these for systemd-stub to select at boot.
+        dtbs = self.root / 'dtbs'
+        dtbs.write_text(dtbs.read_text() + f'{self.root}/base.dtb\n')
         (self.root / 'overlays').write_text('')
         self.save_config()
         result = self.install()
