@@ -1,4 +1,4 @@
 #!/bin/sh
 set -eu
 [ "$(/usr/libexec/sprout/uki --mode)" = "efi-uki" ] || exit 0
-exec kernel-install add "$1" "/boot/vmlinuz-$1" "$2"
+exec /usr/bin/sprout uki-install "$1" "/boot/vmlinuz-$1" "$2"
