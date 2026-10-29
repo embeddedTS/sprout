@@ -215,7 +215,7 @@ def main():
     with args.config.open('rb') as f:
         cfg = tomllib.load(f)
     mode = cfg.get('mode', 'efi-uki')
-    if mode not in ('efi-uki', 'distroboot'):
+    if mode not in ('efi-uki', 'distroboot', 'custom-bootscr'):
         raise ValueError(f'Unsupported Sprout boot mode: {mode!r}')
     if args.mode:
         print(mode)

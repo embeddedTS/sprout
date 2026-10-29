@@ -16,3 +16,4 @@ src/etc/sprout/overlays.list etc/sprout/
 src/etc/kernel/postinst.d/zz-sprout-uki etc/kernel/postinst.d/
 src/etc/initramfs/post-update.d/sprout-uki etc/initramfs/post-update.d/
 src/lib/systemd/system/* usr/lib/systemd/system/
+src/share/sprout/common/postinst.custom-bootscr usr/share/sprout/common/

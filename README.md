@@ -4,7 +4,9 @@ Sprout owns the image-wide boot policy and installs kernel boot artifacts. Its
 configuration is `/etc/sprout/boot.conf`; the default `mode = "efi-uki"` builds
 a Unified Kernel Image for EFI. Set `mode = "distroboot"` for images that use a
 Sprout U-Boot platform installer. The selected mode applies to the whole image,
-while platform-specific data (such as DTBs) remains input to that policy.
+while platform-specific data (such as DTBs) remains input to that policy. Use
+`mode = "custom-bootscr"` to compile `/etc/sprout/boot.source` into the
+traditional `/boot/boot.ub` script artifact.
 
 ## EFI UKI configuration
 
@@ -103,3 +105,10 @@ version, measure the final firmware-fixed-up tree into a TPM, or attest it.
 signing, cache invalidation, and failure handling using the real system tools.
 The distro-seed QEMU EFI test demonstrates installing the kernel package,
 building the UKI and signed overlay addon, and booting them through U-Boot EFI.
+
+
+`custom-bootscr` is for image-wide custom U-Boot commands such as the former
+`cmdline_append` script. Sprout compiles the source with `mkimage` when a kernel
+is installed and stages `/boot/boot.ub` plus `/boot/boot.source`. It does not
+replace `distroboot`: that mode continues to use a platform installer or the
+generic distroboot flow.

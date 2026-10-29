@@ -94,6 +94,23 @@ sprout_install() {
         . /etc/sprout/sprout.conf
     fi
 
+    if [ "$mode" = "custom-bootscr" ]; then
+        CUSTOM_SCRIPT="/usr/share/sprout/common/postinst.custom-bootscr"
+        [ -x "$CUSTOM_SCRIPT" ] || { echo "[sprout] Custom boot script installer is missing." >&2; exit 1; }
+        TMPDIR=$(mktemp -d -t sprout.XXXXXX)
+        "$CUSTOM_SCRIPT" "$KVER" "$TMPDIR"
+        if [ "$DRYRUN" -eq 1 ]; then
+            echo "[sprout] Dry run complete. Files staged in:"
+            ls -l "$TMPDIR"
+            return
+        fi
+        echo "[sprout] Copying custom boot script to /boot/"
+        cp -v "$TMPDIR/boot.ub" /boot/
+        [ ! -f "$TMPDIR/boot.source" ] || cp -v "$TMPDIR/boot.source" /boot/
+        echo "[sprout] Done."
+        return
+    fi
+
     # Fallback if platform not set or empty
     if [ -z "$SPROUT_PLATFORM" ]; then
         SPROUT_PLATFORM=$(find_platform) || SPROUT_PLATFORM=""

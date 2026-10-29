@@ -1,0 +1,11 @@
+#!/bin/sh
+# Compile the image-wide custom U-Boot source into the legacy boot.ub artifact.
+# Args: $1 = kernel version, $2 = path to /boot/ staging dir
+set -eu
+KVER="$1"
+STAGING="$2"
+SOURCE="/etc/sprout/boot.source"
+[ -r "$SOURCE" ] || { echo "[sprout] Missing custom boot source: $SOURCE" >&2; exit 1; }
+command -v mkimage >/dev/null 2>&1 || { echo "[sprout] mkimage is required for custom-bootscr mode." >&2; exit 1; }
+install -m 0644 "$SOURCE" "$STAGING/boot.source"
+mkimage -A arm -T script -C none -n "boot $KVER" -d "$SOURCE" "$STAGING/boot.ub"
