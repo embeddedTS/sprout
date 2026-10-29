@@ -81,12 +81,12 @@ the config, lists, and immediate files in the configured DTB/DTBO directories.
 
 ## Distroboot mode
 
-Set `mode = "distroboot"` to use Sprout's existing platform-specific U-Boot
-installer. Unknown platforms use Sprout's generic distroboot installer, which
-stages the packaged kernel and DTBs and creates `boot.scr`. This keeps boot artifacts available without separate image-builder
-boot-script components. The optional `distroboot_cmdline` setting is passed to the generic
-installer and is available to platform installers that consume an additional
-command line.
+Set `mode = "distroboot"` to use Sprout's generic U-Boot distroboot installer.
+It stages the architecture-appropriate kernel filename and packaged DTBs, then
+creates `/boot/boot.scr` with `mkimage`. ARM targets use `zImage` and `bootz`;
+ARM64 targets use `Image` and `booti`. The script sets `root=PARTUUID=...` from
+U-Boot's selected distro boot partition and applies configured boot arguments.
+The optional `distroboot_cmdline` setting replaces its default boot arguments.
 
 ## Boot and security boundaries
 

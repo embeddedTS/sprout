@@ -13,7 +13,6 @@ else
     BOOT_CMD=bootz
 fi
 ln -s "/boot/vmlinuz-$KVER" "$STAGING/$KERNEL_FILE"
-ln -s "/boot/initrd.img-$KVER" "$STAGING/initrd.img"
 if [ -d "$DTB_SRC" ]; then
     find "$DTB_SRC" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -exec cp -f {} "$STAGING/" \;
 fi

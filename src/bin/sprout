@@ -93,6 +93,26 @@ sprout_install() {
     if [ -f /etc/sprout/sprout.conf ]; then
         . /etc/sprout/sprout.conf
     fi
+    SPROUT_DISTROBOOT_CMDLINE=$(/usr/libexec/sprout/uki --distroboot-cmdline)
+    export SPROUT_DISTROBOOT_CMDLINE
+    SPROUT_LEGACY_CMDLINE=$SPROUT_DISTROBOOT_CMDLINE
+    export SPROUT_LEGACY_CMDLINE
+
+    if [ "$mode" = "distroboot" ]; then
+        POSTINST_SCRIPT="/usr/share/sprout/common/postinst.distroboot"
+        [ -x "$POSTINST_SCRIPT" ] || { echo "[sprout] Generic distroboot installer is missing." >&2; exit 1; }
+        TMPDIR=$(mktemp -d -t sprout.XXXXXX)
+        "$POSTINST_SCRIPT" "$KVER" "$TMPDIR"
+        if [ "$DRYRUN" -eq 1 ]; then
+            echo "[sprout] Dry run complete. Files staged in:"
+            ls -l "$TMPDIR"
+            return
+        fi
+        echo "[sprout] Copying distroboot files to /boot/"
+        cp -v "$TMPDIR/"* /boot/
+        echo "[sprout] Done."
+        return
+    fi
 
     if [ "$mode" = "custom-bootscr" ]; then
         CUSTOM_SCRIPT="/usr/share/sprout/common/postinst.custom-bootscr"
@@ -115,11 +135,6 @@ sprout_install() {
     if [ -z "$SPROUT_PLATFORM" ]; then
         SPROUT_PLATFORM=$(find_platform) || SPROUT_PLATFORM=""
     fi
-    SPROUT_DISTROBOOT_CMDLINE=$(/usr/libexec/sprout/uki --distroboot-cmdline)
-    export SPROUT_DISTROBOOT_CMDLINE
-    # Keep the existing platform hooks working while they migrate to the new name.
-    SPROUT_LEGACY_CMDLINE=$SPROUT_DISTROBOOT_CMDLINE
-    export SPROUT_LEGACY_CMDLINE
     if [ -z "$SPROUT_PLATFORM" ]; then
         POSTINST_SCRIPT="/usr/share/sprout/common/postinst.distroboot"
         if [ ! -x "$POSTINST_SCRIPT" ]; then
