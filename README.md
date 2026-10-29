@@ -2,7 +2,7 @@
 
 Sprout owns the image-wide boot policy and installs kernel boot artifacts. Its
 configuration is `/etc/sprout/boot.conf`; the default `mode = "efi-uki"` builds
-a Unified Kernel Image for EFI. Set `mode = "legacy"` for images that use a
+a Unified Kernel Image for EFI. Set `mode = "distroboot"` for images that use a
 Sprout U-Boot platform installer. The selected mode applies to the whole image,
 while platform-specific data (such as DTBs) remains input to that policy.
 
@@ -77,13 +77,12 @@ sprout uki-refresh
 are not automatically noticed by package hooks. The optional path unit watches
 the config, lists, and immediate files in the configured DTB/DTBO directories.
 
-## Legacy U-Boot mode
+## Distroboot mode
 
-Set `mode = "legacy"` to use Sprout's existing platform-specific U-Boot
+Set `mode = "distroboot"` to use Sprout's existing platform-specific U-Boot
 installer. Unknown platforms use Sprout's generic distroboot installer, which
-stages the packaged kernel and DTBs and creates `boot.scr`. This keeps legacy
-boot artifacts available without separate image-builder boot-script
-components. The optional `legacy_cmdline` setting is passed to the generic
+stages the packaged kernel and DTBs and creates `boot.scr`. This keeps boot artifacts available without separate image-builder
+boot-script components. The optional `distroboot_cmdline` setting is passed to the generic
 installer and is available to platform installers that consume an additional
 command line.
 

@@ -2,7 +2,7 @@
 set -e
 
 # The UKI backend runs after initramfs-tools in zz-sprout-uki.
-# The image-wide Sprout policy chooses UKI or the legacy platform installer.
+# The image-wide Sprout policy chooses UKI or the distroboot platform installer.
 if [ "$(/usr/libexec/sprout/uki --mode)" = "efi-uki" ]; then
     exit 0
 fi

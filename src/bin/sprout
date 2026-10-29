@@ -98,7 +98,10 @@ sprout_install() {
     if [ -z "$SPROUT_PLATFORM" ]; then
         SPROUT_PLATFORM=$(find_platform) || SPROUT_PLATFORM=""
     fi
-    SPROUT_LEGACY_CMDLINE=$(/usr/libexec/sprout/uki --legacy-cmdline)
+    SPROUT_DISTROBOOT_CMDLINE=$(/usr/libexec/sprout/uki --distroboot-cmdline)
+    export SPROUT_DISTROBOOT_CMDLINE
+    # Keep the existing platform hooks working while they migrate to the new name.
+    SPROUT_LEGACY_CMDLINE=$SPROUT_DISTROBOOT_CMDLINE
     export SPROUT_LEGACY_CMDLINE
     if [ -z "$SPROUT_PLATFORM" ]; then
         POSTINST_SCRIPT="/usr/share/sprout/common/postinst.distroboot"

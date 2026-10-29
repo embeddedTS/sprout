@@ -205,7 +205,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--config', type=Path, default=Path('/etc/sprout/boot.conf'))
     parser.add_argument('--mode', action='store_true')
-    parser.add_argument('--legacy-cmdline', action='store_true')
+    parser.add_argument('--distroboot-cmdline', '--legacy-cmdline', dest='distroboot_cmdline', action='store_true')
     parser.add_argument('--refresh', action='store_true')
     parser.add_argument('--remove', action='store_true')
     parser.add_argument('version', nargs='?')
@@ -215,13 +215,13 @@ def main():
     with args.config.open('rb') as f:
         cfg = tomllib.load(f)
     mode = cfg.get('mode', 'efi-uki')
-    if mode not in ('efi-uki', 'legacy'):
+    if mode not in ('efi-uki', 'distroboot'):
         raise ValueError(f'Unsupported Sprout boot mode: {mode!r}')
     if args.mode:
         print(mode)
         return
-    if args.legacy_cmdline:
-        print(cfg.get('legacy_cmdline', ''))
+    if args.distroboot_cmdline:
+        print(cfg.get('distroboot_cmdline', cfg.get('legacy_cmdline', '')))
         return
     if mode != 'efi-uki':
         return

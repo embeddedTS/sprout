@@ -1,6 +1,6 @@
 #!/bin/sh
 set -eu
-# Opt-in; the legacy platform installer remains independent.
+# Opt-in; the distroboot platform installer remains independent.
 [ -f /etc/sprout/boot.conf ] || exit 0
 case "$1" in
     add)
