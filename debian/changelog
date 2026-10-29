@@ -9,6 +9,7 @@ sprout (0.3) unstable; urgency=medium
   * Keep generic distroboot scripts compatible with basic U-Boot builds.
   * Stage initramfs and kernel artifacts for custom bootscr scripts.
   * Fail clearly when the kernel initramfs is unavailable.
+  * Create the initramfs kmod hook destination directory on minimal images.
 
  -- Mark Featherston <mark@embeddedts.com>  Wed, 28 Oct 2026 18:00:00 +0000
 

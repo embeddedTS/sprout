@@ -1,0 +1,11 @@
+#!/bin/sh
+# Debian's kmod initramfs hook copies compatibility links into /usr/sbin but
+# assumes the directory was created by another hook. Minimal images may not
+# create it, so ensure it exists before the stock kmod hook runs.
+set -e
+
+if [ "$1" = "prereqs" ]; then
+	exit 0
+fi
+
+mkdir -p "$DESTDIR/usr/sbin"
