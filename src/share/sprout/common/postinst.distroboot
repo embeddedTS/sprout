@@ -4,6 +4,8 @@
 set -eu
 KVER="$1"
 STAGING="$2"
+INITRD="/boot/initrd.img-$KVER"
+[ -r "$INITRD" ] || { echo "[sprout] Initramfs is missing for kernel $KVER: $INITRD" >&2; exit 1; }
 DTB_SRC="/usr/lib/linux-image-$KVER"
 if [ "$(dpkg --print-architecture)" = arm64 ]; then
     KERNEL_FILE=Image

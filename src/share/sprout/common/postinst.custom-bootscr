@@ -6,6 +6,8 @@ KVER="$1"
 STAGING="$2"
 SOURCE="/etc/sprout/boot.source"
 [ -r "$SOURCE" ] || { echo "[sprout] Missing custom boot source: $SOURCE" >&2; exit 1; }
+INITRD="/boot/initrd.img-$KVER"
+[ -r "$INITRD" ] || { echo "[sprout] Initramfs is missing for kernel $KVER: $INITRD" >&2; exit 1; }
 command -v mkimage >/dev/null 2>&1 || { echo "[sprout] mkimage is required for custom-bootscr mode." >&2; exit 1; }
 DTB_SRC="/usr/lib/linux-image-$KVER"
 if [ "$(dpkg --print-architecture)" = arm64 ]; then

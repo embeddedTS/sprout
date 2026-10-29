@@ -8,6 +8,7 @@ sprout (0.3) unstable; urgency=medium
   * Pass a generated initramfs to ARM and ARM64 distroboot kernels.
   * Keep generic distroboot scripts compatible with basic U-Boot builds.
   * Stage initramfs and kernel artifacts for custom bootscr scripts.
+  * Fail clearly when the kernel initramfs is unavailable.
 
  -- Mark Featherston <mark@embeddedts.com>  Wed, 28 Oct 2026 18:00:00 +0000
 
