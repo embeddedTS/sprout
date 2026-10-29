@@ -17,4 +17,4 @@ src/etc/kernel/postinst.d/zz-sprout-uki etc/kernel/postinst.d/
 src/etc/initramfs/post-update.d/sprout-uki etc/initramfs/post-update.d/
 src/lib/systemd/system/* usr/lib/systemd/system/
 src/share/sprout/common/postinst.custom-bootscr usr/share/sprout/common/
-src/share/sprout/common/initramfs-create-usr-sbin usr/share/initramfs-tools/hooks/00-sprout-create-usr-sbin
+src/share/sprout/common/00-sprout-create-usr-sbin usr/share/initramfs-tools/hooks/
