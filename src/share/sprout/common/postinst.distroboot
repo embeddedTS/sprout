@@ -1,5 +1,5 @@
 #!/bin/sh
-# Generic U-Boot distroboot installer for platforms without a Sprout profile.
+# Generic U-Boot distroboot installer.
 # Args: $1 = kernel version, $2 = path to /boot/ staging dir
 set -eu
 KVER="$1"
@@ -13,6 +13,7 @@ else
     BOOT_CMD=bootz
 fi
 ln -s "/boot/vmlinuz-$KVER" "$STAGING/$KERNEL_FILE"
+ln -s "/boot/initrd.img-$KVER" "$STAGING/initrd.img"
 if [ -d "$DTB_SRC" ]; then
     find "$DTB_SRC" -type f \( -name '*.dtb' -o -name '*.dtbo' \) -exec cp -f {} "$STAGING/" \;
 fi
@@ -39,6 +40,7 @@ if test -n "\${extra_fdt_overlays}"; then
     fdt apply \${extension_overlay_addr}
   done
 fi
-$BOOT_CMD \${kernel_addr_r} - \${fdt_addr_r}
+load \${devtype} \${devnum}:\${distro_bootpart} \${ramdisk_addr_r} \${prefix}initrd.img
+$BOOT_CMD \${kernel_addr_r} \${ramdisk_addr_r}:\${filesize} \${fdt_addr_r}
 EOF
 mkimage -A arm -T script -C none -n 'boot' -d "$STAGING/boot.source" "$STAGING/boot.scr"
