@@ -110,6 +110,7 @@ building the UKI and signed overlay addon, and booting them through U-Boot EFI.
 
 `custom-bootscr` is for image-wide custom U-Boot commands such as the former
 `cmdline_append` script. Sprout compiles the source with `mkimage` when a kernel
-is installed and stages `/boot/boot.ub` plus `/boot/boot.source`. It does not
-replace `distroboot`: that mode continues to use a platform installer or the
-generic distroboot flow.
+is installed and stages `/boot/boot.ub`, `/boot/boot.source`, the architecture's
+kernel filename, `/boot/initrd.img`, and packaged DTBs. A custom boot flow can
+load and pass that initramfs using U-Boot's `ramdisk_addr_r`. Sprout preserves
+the configured script source as the source of truth.

@@ -125,8 +125,7 @@ sprout_install() {
             return
         fi
         echo "[sprout] Copying custom boot script to /boot/"
-        cp -v "$TMPDIR/boot.ub" /boot/
-        [ ! -f "$TMPDIR/boot.source" ] || cp -v "$TMPDIR/boot.source" /boot/
+        cp -v "$TMPDIR/"* /boot/
         echo "[sprout] Done."
         return
     fi
