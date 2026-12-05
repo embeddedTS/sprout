@@ -7,7 +7,7 @@ Standards-Version: 4.6.2
 
 Package: sprout
 Architecture: all
-Depends: ${misc:Depends}, device-tree-compiler, python3
+Depends: ${misc:Depends}, device-tree-compiler, python3, u-boot-tools
 Description: U-Boot extlinux menu for installed embeddedTS kernels
- Builds an extlinux menu from signed FIT files shipped with embeddedTS
- kernel packages and refreshes it after kernel installation or removal.
+ Builds an extlinux menu from packaged FIT files or locally generated FITs
+ and refreshes it after kernel installation or removal.
