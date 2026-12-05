@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate a U-Boot extlinux menu for installed embeddedTS FIT kernels."""
+"""Prepare U-Boot FIT boot entries for installed Linux kernels."""
 
 import argparse
 import configparser
@@ -58,7 +58,7 @@ def publish_fit(source, destination, version):
     return target
 
 
-def fallback_fit(root, kernel, version, destination, use_fdtfile):
+def fallback_fit(root, kernel, version, destination, use_fdtfile, script=None):
     dtbs = sorted((root / f"usr/lib/linux-image-{version}").rglob("*.dtb"))
     if not dtbs:
         raise ValueError("no DTBs installed under the kernel's /usr/lib/linux-image directory")
@@ -108,6 +108,25 @@ def fallback_fit(root, kernel, version, destination, use_fdtfile):
         configurations.append(
             f'conf-{name} {{ description = "{name}"; kernel = "kernel"; fdt = "fdt-{name}"; {ramdisk_ref} }};'
         )
+    overlays = []
+    if script:
+        images.append(
+            f'boot-script {{ description = "Sprout boot script"; data = /incbin/({json.dumps(str(script))}); '
+            f'type = "script"; arch = "{arch}"; compression = "none"; hash-1 {{ algo = "sha256"; }}; }};'
+        )
+        configurations.append('boot { script = "boot-script"; };')
+        overlays = sorted((root / f"usr/lib/linux-image-{version}").rglob("*.dtbo"))
+        if any(not CONFIG_NAME.fullmatch(f"conf-{path.stem}") for path in overlays):
+            raise ValueError("overlay filenames must be suitable as FIT configuration names")
+        if len({path.stem for path in overlays}) != len(overlays):
+            raise ValueError("overlay filenames must be unique")
+        for overlay in overlays:
+            name = f"overlay-{overlay.stem}"
+            images.append(
+                f'{name} {{ description = "{name}"; data = /incbin/({json.dumps(str(overlay))}); '
+                f'type = "flat_dt"; arch = "{arch}"; compression = "none"; hash-1 {{ algo = "sha256"; }}; }};'
+            )
+            configurations.append(f'{name} {{ fdt = "{name}"; }};')
     # With FDTDIR, U-Boot selects the loose DTB and only needs a kernel from the FIT.
     default = f'default = "conf-{names[0]}";' if use_fdtfile else ""
     source = "\n".join((
@@ -115,7 +134,7 @@ def fallback_fit(root, kernel, version, destination, use_fdtfile):
         "images {", *images, "}; configurations {", default, *configurations, "}; };"
     ))
     digest = hashlib.sha256(source.encode())
-    for path in [kernel, *dtbs, *([ramdisk] if ramdisk else [])]:
+    for path in [kernel, *dtbs, *overlays, *(path for path in (ramdisk, script) if path)]:
         with path.open("rb") as stream:
             digest.update(hashlib.file_digest(stream, "sha256").digest())
     target = destination / f"linux-{version}-unsigned-{digest.hexdigest()}.itb"
@@ -133,7 +152,14 @@ def fallback_fit(root, kernel, version, destination, use_fdtfile):
     return target
 
 
-def installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile):
+def has_boot_script(fit):
+    return subprocess.run(
+        ["fdtget", str(fit), "/configurations/boot", "script"],
+        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
+    ).returncode == 0
+
+
+def installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile, script=None):
     fits = {}
     packaged = {fit.parent.name.removeprefix("linux-image-"): fit
                 for fit in root.glob("usr/lib/linux-image-*/kernel.itb")}
@@ -145,12 +171,14 @@ def installed_fits(root, configuration, excluded, destination, allow_unsigned, u
             print(f"sprout: {version} has no loose DTBs for FDTDIR", file=sys.stderr)
             continue
         fit = packaged.get(version)
+        if script and fit and not has_boot_script(fit):
+            fit = None
         generated = fit is None
         if generated:
-            if not allow_unsigned:
+            if not allow_unsigned or version not in kernels:
                 continue
             try:
-                fit = fallback_fit(root, kernels[version], version, destination, use_fdtfile)
+                fit = fallback_fit(root, kernels[version], version, destination, use_fdtfile, script)
             except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
                 print(f"sprout: skipping {version}: {error}", file=sys.stderr)
                 continue
@@ -166,7 +194,10 @@ def installed_fits(root, configuration, excluded, destination, allow_unsigned, u
 
 
 def update(root, excluded, require_entries):
-    config = root / "etc/sprout/extlinux.conf"
+    config = root / "etc/sprout/fit.conf"
+    script = root / "usr/share/sprout/boot.cmd" if config.is_file() else None
+    if not script:
+        config = root / "etc/sprout/extlinux.conf"
     if not config.is_file() and not require_entries:
         return
     settings = configparser.ConfigParser(interpolation=None)
@@ -174,11 +205,11 @@ def update(root, excluded, require_entries):
         settings.read_file(stream)
     boot = settings["boot"]
     configuration = boot.get("fit_config", "")
-    options = boot["options"]
+    options = boot.get("options", "")
     default = boot.get("default_kernel", "")
     allow_unsigned = boot.getboolean("allow_unsigned_fallback", fallback=True)
     use_fdtfile = boot.getboolean("use_fdtfile", fallback=False)
-    if (configuration and not CONFIG_NAME.fullmatch(configuration)) or not options or "\n" in options:
+    if not script and ((configuration and not CONFIG_NAME.fullmatch(configuration)) or not options or "\n" in options):
         raise ValueError("Set a single line of kernel options and a valid FIT configuration override if needed")
     if configuration and use_fdtfile:
         raise ValueError("Choose either fit_config or use_fdtfile")
@@ -192,9 +223,17 @@ def update(root, excluded, require_entries):
             raise ValueError(f"{menu_path} is managed outside Sprout")
         destination = boot_root / "sprout"
         destination.mkdir(exist_ok=True)
-        fits = installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile)
+        if script:
+            configuration = ""
+            use_fdtfile = False
+        fits = installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile, script)
         if require_entries and not fits:
             raise ValueError("No bootable FIT entries were found")
+        if script:
+            update_fit_links(destination, fits, default)
+            if menu_path.exists():
+                menu_path.unlink()
+            return
         files = set()
         if fits:
             versions = sorted(fits, key=cmp_to_key(compare_versions), reverse=True)
@@ -224,6 +263,32 @@ def update(root, excluded, require_entries):
             for fit in destination.iterdir():
                 if FIT_NAME.fullmatch(fit.name) and fit not in files:
                     fit.unlink()
+
+
+def update_fit_links(destination, fits, default):
+    versions = sorted(fits, key=cmp_to_key(compare_versions), reverse=True)
+    if default not in versions:
+        default = next((version for version in versions if not fits[version][1]), versions[0] if versions else "")
+    previous = next((version for version in versions if version != default and
+                     (fits[default][1] or not fits[version][1])), "")
+    keep = set()
+    for name, version in (("active.itb", default), ("previous.itb", previous)):
+        link = destination / name
+        if not version:
+            link.unlink(missing_ok=True)
+            continue
+        source, generated = fits[version]
+        fit = source if generated else publish_fit(source, destination, version)
+        keep.add(fit)
+        with tempfile.TemporaryDirectory(dir=destination) as directory:
+            pending = Path(directory) / name
+            pending.symlink_to(fit.name)
+            os.replace(pending, link)
+    for fit in destination.iterdir():
+        if FIT_NAME.fullmatch(fit.name) and fit not in keep:
+            fit.unlink()
+    if default:
+        print(f"sprout: selected {default}" + (f", rollback {previous}" if previous else ""))
 
 
 def main():

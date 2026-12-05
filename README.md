@@ -35,3 +35,22 @@ Locally generated entries are labeled unsigned. Sprout defaults to the
 newest package-supplied FIT when one is available. Set `default_kernel` to
 pin a release or set `allow_unsigned_fallback = false` in `[boot]` to disable
 local generation. Firmware enforcing FIT signatures requires a signed image.
+
+## Embedded FIT script
+
+Create `/etc/sprout/fit.conf` with a `[boot]` section to select FIT script
+mode. Set `allow_unsigned_fallback = false` if only packaged boot FITs
+should be selected. `default_kernel` can pin an installed kernel release.
+
+Sprout publishes `/boot/sprout/active.itb` and, when available,
+`/boot/sprout/previous.itb`. A U-Boot boot entry loads one of these FITs,
+sets `fit_addr` to its load address, and runs `source ${fit_addr}#boot`.
+The embedded script uses U-Boot's `fdtfile` and optionally
+`sprout_overlays`, an ordered list of FIT overlay configuration names.
+On images with root and boot on the same partition, the script uses
+`devtype`, `devnum`, and `distro_bootpart` to derive the root PARTUUID.
+A caller can instead provide bootargs and omit the partition context.
+
+The kernel packager and Sprout's unsigned builder use the same
+`src/share/boot.cmd`. Use a board-provisioned verification policy for
+signed boots.
