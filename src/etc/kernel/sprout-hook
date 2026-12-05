@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+
+[ -f /etc/sprout/extlinux.conf ] || exit 0
+case "$0" in
+    */postrm.d/*) exec /usr/bin/sprout update --exclude "$1" ;;
+    *) exec /usr/bin/sprout update ;;
+esac

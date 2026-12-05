@@ -7,6 +7,7 @@ Standards-Version: 4.6.2
 
 Package: sprout
 Architecture: all
-Depends: ${misc:Depends}
-Description: Platform-aware kernel install helper for embeddedTS systems
- Handles uImage/zImage and DTBs for multiple platforms.
+Depends: ${misc:Depends}, device-tree-compiler, python3
+Description: U-Boot extlinux menu for installed embeddedTS kernels
+ Builds an extlinux menu from signed FIT files shipped with embeddedTS
+ kernel packages and refreshes it after kernel installation or removal.
