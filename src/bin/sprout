@@ -80,10 +80,21 @@ def fallback_fit(root, kernel, version, destination, use_fdtfile, script=None):
     else:
         raise ValueError("expected an ARM zImage or an ARM64 Image or Image.gz")
 
+    if script:
+        if header[:2] != b"MZ":
+            raise ValueError("the EFI boot path requires a kernel with an EFI stub")
+        if compression != "none":
+            # bootm's EFI path passes the original image bytes to LoadImage.
+            with tempfile.TemporaryDirectory(dir=destination) as directory:
+                uncompressed = Path(directory) / kernel.name
+                with gzip.open(kernel, "rb") as source, uncompressed.open("wb") as output:
+                    shutil.copyfileobj(source, output)
+                return fallback_fit(root, uncompressed, version, destination, use_fdtfile, script)
+    kernel_os = "efi" if script else "linux"
     ramdisk = root / f"boot/initrd.img-{version}"
     images = [
         f'kernel {{ description = "Linux"; data = /incbin/({json.dumps(str(kernel))}); '
-        f'type = "kernel_noload"; arch = "{arch}"; os = "linux"; compression = "{compression}"; '
+        f'type = "kernel_noload"; arch = "{arch}"; os = "{kernel_os}"; compression = "{compression}"; '
         'load = <0>; entry = <0>; hash-1 { algo = "sha256"; }; };'
     ]
     ramdisk_ref = ""
@@ -133,7 +144,7 @@ def fallback_fit(root, kernel, version, destination, use_fdtfile, script=None):
         '/dts-v1/; / { description = "Sprout local FIT"; #address-cells = <1>;',
         "images {", *images, "}; configurations {", default, *configurations, "}; };"
     ))
-    digest = hashlib.sha256(source.encode())
+    digest = hashlib.sha256(source.replace(json.dumps(str(kernel)), '"kernel"', 1).encode())
     for path in [kernel, *dtbs, *overlays, *(path for path in (ramdisk, script) if path)]:
         with path.open("rb") as stream:
             digest.update(hashlib.file_digest(stream, "sha256").digest())
@@ -152,11 +163,18 @@ def fallback_fit(root, kernel, version, destination, use_fdtfile, script=None):
     return target
 
 
-def has_boot_script(fit):
-    return subprocess.run(
-        ["fdtget", str(fit), "/configurations/boot", "script"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=False,
-    ).returncode == 0
+def property_value(fit, node, prop):
+    result = subprocess.run(["fdtget", "-t", "s", str(fit), node, prop],
+                            capture_output=True, text=True, check=False)
+    return result.stdout.strip() if not result.returncode else ""
+
+
+def has_efi_boot(fit):
+    if not fit.with_name("boot.scr").is_file() or not property_value(fit, "/configurations/boot", "script"):
+        return False
+    default = property_value(fit, "/configurations", "default")
+    kernel = property_value(fit, f"/configurations/{default}", "kernel")
+    return property_value(fit, f"/images/{kernel}", "os") == "efi"
 
 
 def installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile, script=None):
@@ -171,7 +189,7 @@ def installed_fits(root, configuration, excluded, destination, allow_unsigned, u
             print(f"sprout: {version} has no loose DTBs for FDTDIR", file=sys.stderr)
             continue
         fit = packaged.get(version)
-        if script and fit and not has_boot_script(fit):
+        if script and fit and not has_efi_boot(fit):
             fit = None
         generated = fit is None
         if generated:
@@ -230,7 +248,7 @@ def update(root, excluded, require_entries):
         if require_entries and not fits:
             raise ValueError("No bootable FIT entries were found")
         if script:
-            update_fit_links(destination, fits, default)
+            update_fit_links(destination, fits, default, script.with_name("load.cmd"))
             if menu_path.exists():
                 menu_path.unlink()
             return
@@ -265,12 +283,30 @@ def update(root, excluded, require_entries):
                     fit.unlink()
 
 
-def update_fit_links(destination, fits, default):
+def build_launcher(script, destination):
+    with tempfile.TemporaryDirectory(dir=destination) as directory:
+        its = Path(directory) / "loader.its"
+        image = Path(directory) / "boot.scr"
+        its.write_text(
+            '/dts-v1/; / { description = "Sprout EFI launcher"; images {'
+            f'loader {{ description = "Sprout EFI launcher"; data = /incbin/({json.dumps(str(script))});'
+            'type = "script"; compression = "none"; hash-1 { algo = "sha256"; }; }; };'
+            'configurations { default = "boot"; boot { script = "loader"; }; }; };'
+        )
+        subprocess.run(["mkimage", "-f", str(its), str(image)], stdout=subprocess.DEVNULL, check=True)
+        return image.read_bytes()
+
+
+def update_fit_links(destination, fits, default, loader):
     versions = sorted(fits, key=cmp_to_key(compare_versions), reverse=True)
     if default not in versions:
         default = next((version for version in versions if not fits[version][1]), versions[0] if versions else "")
     previous = next((version for version in versions if version != default and
                      (fits[default][1] or not fits[version][1])), "")
+    launcher = destination.parent / "boot.scr"
+    if default:
+        source, generated = fits[default]
+        data = build_launcher(loader, destination) if generated else source.with_name("boot.scr").read_bytes()
     keep = set()
     for name, version in (("active.itb", default), ("previous.itb", previous)):
         link = destination / name
@@ -288,7 +324,10 @@ def update_fit_links(destination, fits, default):
         if FIT_NAME.fullmatch(fit.name) and fit not in keep:
             fit.unlink()
     if default:
+        publish(launcher, lambda output: output.write(data))
         print(f"sprout: selected {default}" + (f", rollback {previous}" if previous else ""))
+    elif launcher.exists():
+        launcher.unlink()
 
 
 def main():

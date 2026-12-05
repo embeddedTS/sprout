@@ -54,3 +54,8 @@ A caller can instead provide bootargs and omit the partition context.
 The kernel packager and Sprout's unsigned builder use the same
 `src/share/boot.cmd`. Use a board-provisioned verification policy for
 signed boots.
+
+The embedded-script mode uses EFI exclusively. Boot Standard discovers the
+small `/boot/boot.scr` FIT, which loads `active.itb`. Release packages carry
+both signed FITs, while the local fallback builds both unsigned. The embedded
+kernel must have an EFI stub. U-Boot needs FIT script boot and EFI FIT support.
