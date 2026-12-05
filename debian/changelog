@@ -1,3 +1,9 @@
+sprout (0.4) unstable; urgency=medium
+
+  * Support stock U-Boot's fdtfile selection with an extlinux FDTDIR entry.
+
+ -- embeddedTS <support@embeddedts.com>  Sat, 05 Dec 2026 15:45:00 -0700
+
 sprout (0.3) unstable; urgency=medium
 
   * Leave FIT configuration selection to U-Boot by default.

@@ -58,7 +58,7 @@ def publish_fit(source, destination, version):
     return target
 
 
-def fallback_fit(root, kernel, version, destination):
+def fallback_fit(root, kernel, version, destination, use_fdtfile):
     dtbs = sorted((root / f"usr/lib/linux-image-{version}").rglob("*.dtb"))
     if not dtbs:
         raise ValueError("no DTBs installed under the kernel's /usr/lib/linux-image directory")
@@ -108,10 +108,11 @@ def fallback_fit(root, kernel, version, destination):
         configurations.append(
             f'conf-{name} {{ description = "{name}"; kernel = "kernel"; fdt = "fdt-{name}"; {ramdisk_ref} }};'
         )
-    # Leave the default unset so the bootloader must select a configuration.
+    # With FDTDIR, U-Boot selects the loose DTB and only needs a kernel from the FIT.
+    default = f'default = "conf-{names[0]}";' if use_fdtfile else ""
     source = "\n".join((
         '/dts-v1/; / { description = "Sprout local FIT"; #address-cells = <1>;',
-        "images {", *images, "}; configurations {", *configurations, "}; };"
+        "images {", *images, "}; configurations {", default, *configurations, "}; };"
     ))
     digest = hashlib.sha256(source.encode())
     for path in [kernel, *dtbs, *([ramdisk] if ramdisk else [])]:
@@ -132,7 +133,7 @@ def fallback_fit(root, kernel, version, destination):
     return target
 
 
-def installed_fits(root, configuration, excluded, destination, allow_unsigned):
+def installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile):
     fits = {}
     packaged = {fit.parent.name.removeprefix("linux-image-"): fit
                 for fit in root.glob("usr/lib/linux-image-*/kernel.itb")}
@@ -140,13 +141,16 @@ def installed_fits(root, configuration, excluded, destination, allow_unsigned):
     for version in sorted(packaged.keys() | kernels.keys()):
         if version == excluded or not VERSION.fullmatch(version):
             continue
+        if use_fdtfile and not any((root / f"usr/lib/linux-image-{version}").rglob("*.dtb")):
+            print(f"sprout: {version} has no loose DTBs for FDTDIR", file=sys.stderr)
+            continue
         fit = packaged.get(version)
         generated = fit is None
         if generated:
             if not allow_unsigned:
                 continue
             try:
-                fit = fallback_fit(root, kernels[version], version, destination)
+                fit = fallback_fit(root, kernels[version], version, destination, use_fdtfile)
             except (OSError, EOFError, ValueError, subprocess.CalledProcessError) as error:
                 print(f"sprout: skipping {version}: {error}", file=sys.stderr)
                 continue
@@ -173,8 +177,11 @@ def update(root, excluded, require_entries):
     options = boot["options"]
     default = boot.get("default_kernel", "")
     allow_unsigned = boot.getboolean("allow_unsigned_fallback", fallback=True)
+    use_fdtfile = boot.getboolean("use_fdtfile", fallback=False)
     if (configuration and not CONFIG_NAME.fullmatch(configuration)) or not options or "\n" in options:
         raise ValueError("Set a single line of kernel options and a valid FIT configuration override if needed")
+    if configuration and use_fdtfile:
+        raise ValueError("Choose either fit_config or use_fdtfile")
 
     boot_root = root / "boot"
     boot_root.mkdir(parents=True, exist_ok=True)
@@ -185,7 +192,7 @@ def update(root, excluded, require_entries):
             raise ValueError(f"{menu_path} is managed outside Sprout")
         destination = boot_root / "sprout"
         destination.mkdir(exist_ok=True)
-        fits = installed_fits(root, configuration, excluded, destination, allow_unsigned)
+        fits = installed_fits(root, configuration, excluded, destination, allow_unsigned, use_fdtfile)
         if require_entries and not fits:
             raise ValueError("No bootable FIT entries were found")
         files = set()
@@ -202,8 +209,11 @@ def update(root, excluded, require_entries):
                 description = f"Linux {version}" + (" (unsigned local FIT)" if generated else "")
                 menu.extend((
                     "", f"LABEL linux-{version}", f"  MENU LABEL {description}",
-                    f"  LINUX /boot/sprout/{fit.name}{selector}", f"  APPEND {options}",
+                    f"  LINUX /boot/sprout/{fit.name}{selector}",
                 ))
+                if use_fdtfile:
+                    menu.append(f"  FDTDIR /usr/lib/linux-image-{version}")
+                menu.append(f"  APPEND {options}")
             menu_path.parent.mkdir(exist_ok=True)
             data = ("\n".join(menu) + "\n").encode()
             publish(menu_path, lambda output: output.write(data))

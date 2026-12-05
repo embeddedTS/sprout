@@ -18,6 +18,12 @@ that select by `fdtfile`, the selected DTB filename maps to the
 `conf-<filename stem>` configuration. Older firmware can use the optional
 `fit_config` setting as an explicit override.
 
+Set `use_fdtfile = true` when stock U-Boot should use `FDTDIR` to load the
+DTB named by `fdtfile`. This mode expects the boot menu, the FIT, and the
+kernel package's DTB directory on the same filesystem. The selected DTB
+is loaded separately from the FIT, so the FIT signature does not cover
+the DTB passed to Linux in this mode.
+
 When a kernel has no packaged FIT, Sprout uses its `/boot/vmlinuz-VERSION`
 and the matching DTBs under `/usr/lib/linux-image-VERSION` to build an
 unsigned FIT. It includes `/boot/initrd.img-VERSION` when present. Supported
