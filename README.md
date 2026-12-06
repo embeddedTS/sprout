@@ -59,3 +59,11 @@ The embedded-script mode uses EFI exclusively. Boot Standard discovers the
 small `/boot/boot.scr` FIT, which loads `active.itb`. Release packages carry
 both signed FITs, while the local fallback builds both unsigned. The embedded
 kernel must have an EFI stub. U-Boot needs FIT script boot and EFI FIT support.
+
+## Device-tree FIT for a manually installed EFI kernel
+
+Use `sprout dtb-fit RELEASE OUTPUT.itb --arch arm --match 'imx6ul-ts.*'` to
+stage a DT-only FIT from an installed kernel's device-tree files. This mode
+leaves the ESP and its existing EFI executables alone. The embeddedTS EFI
+launcher pins the DT bundle's digest, so rebuilding and authenticating that
+launcher is part of deploying a replacement bundle.

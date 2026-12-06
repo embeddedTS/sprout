@@ -330,6 +330,36 @@ def update_fit_links(destination, fits, default, loader):
         launcher.unlink()
 
 
+def build_dtb_bundle(root, release, output, architecture, pattern):
+    if not VERSION.fullmatch(release):
+        raise ValueError("invalid kernel release")
+    directory = root / f"usr/lib/linux-image-{release}"
+    dtbs = sorted(path for path in directory.rglob("*.dtb") if pattern.fullmatch(path.stem))
+    names = [dtb.stem for dtb in dtbs]
+    if not names or len(set(names)) != len(names):
+        raise ValueError("the installed kernel must supply uniquely named device trees")
+    if any(not CONFIG_NAME.fullmatch(f"conf-{name}") for name in names):
+        raise ValueError("a DTB filename is not suitable as a FIT node name")
+
+    images = [
+        f'{path.stem} {{ description = "{path.stem}"; data = /incbin/({json.dumps(str(path.resolve()))}); '
+        f'type = "flat_dt"; arch = "{architecture}"; compression = "none"; '
+        'hash-1 { algo = "sha256"; }; };'
+        for path in dtbs
+    ]
+    configurations = [f'{name} {{ fdt = "{name}"; }};' for name in names]
+    with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
+        its = Path(temporary) / "device-trees.its"
+        fit = Path(temporary) / "device-trees.itb"
+        its.write_text("\n".join((
+            '/dts-v1/; / { description = "Sprout kernel device trees"; images {',
+            *images, '}; configurations {', *configurations, '}; };',
+        )))
+        subprocess.run(["mkimage", "-f", str(its), str(fit)], check=True, stdout=subprocess.DEVNULL)
+        with fit.open("rb") as stream:
+            publish(output, lambda destination: shutil.copyfileobj(stream, destination))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
@@ -337,10 +367,19 @@ def main():
     refresh.add_argument("--root", type=Path, default=Path("/"))
     refresh.add_argument("--exclude", help="Kernel release being removed")
     refresh.add_argument("--require-entries", action="store_true")
+    bundle = commands.add_parser("dtb-fit", help="Build a DT-only FIT for a manually installed kernel")
+    bundle.add_argument("release")
+    bundle.add_argument("output", type=Path)
+    bundle.add_argument("--root", type=Path, default=Path("/"))
+    bundle.add_argument("--arch", choices=("arm", "arm64"), required=True)
+    bundle.add_argument("--match", default=".*", type=re.compile)
     args = parser.parse_args()
     try:
-        update(args.root, args.exclude, args.require_entries)
-    except (OSError, ValueError, KeyError, configparser.Error) as error:
+        if args.action == "dtb-fit":
+            build_dtb_bundle(args.root, args.release, args.output, args.arch, args.match)
+        else:
+            update(args.root, args.exclude, args.require_entries)
+    except (OSError, ValueError, KeyError, configparser.Error, subprocess.CalledProcessError) as error:
         sys.exit(f"sprout: {error}")
 
 
