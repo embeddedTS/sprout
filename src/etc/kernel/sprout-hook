@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-[ -f /etc/sprout/fit.conf ] || [ -f /etc/sprout/extlinux.conf ] || exit 0
+[ -f /etc/sprout/efi.conf ] || [ -f /etc/sprout/fit.conf ] || [ -f /etc/sprout/extlinux.conf ] || exit 0
 case "$0" in
     */postrm.d/*) exec /usr/bin/sprout update --exclude "$1" ;;
     *) exec /usr/bin/sprout update ;;

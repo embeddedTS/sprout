@@ -64,6 +64,28 @@ kernel must have an EFI stub. U-Boot needs FIT script boot and EFI FIT support.
 
 Use `sprout dtb-fit RELEASE OUTPUT.itb --arch arm --match 'imx6ul-ts.*'` to
 stage a DT-only FIT from an installed kernel's device-tree files. This mode
-leaves the ESP and its existing EFI executables alone. The embeddedTS EFI
-launcher pins the DT bundle's digest, so rebuilding and authenticating that
-launcher is part of deploying a replacement bundle.
+leaves the ESP and its existing EFI executables alone.
+
+## Versioned device trees on the EFI System Partition
+
+On a system using an embeddedTS EFI launcher built with local DT bundles
+enabled, create `/etc/sprout/efi.conf` with the platform's architecture and
+device-tree filename pattern. For tsimx6ul, use:
+
+```ini
+[efi]
+arch = arm
+match = imx6ul-ts.*
+```
+
+With the ESP mounted at `/boot/efi`, run `sprout efi-dtbs`. Sprout builds
+one FIT per installed kernel and updates `EFI/embeddedts/dtbs.conf` after
+writing its targets. The first line names the newest kernel's FIT. The
+second line, when present, names the next available bundle. Kernel package
+hooks refresh the selection on install and removal.
+
+Run `sprout efi-dtbs --select RELEASE` to use an older installed kernel's
+device trees, or run `sprout efi-dtbs` to return to newest. If Linux cannot
+boot, mount the ESP from rescue media and swap the two lines of
+`EFI/embeddedts/dtbs.conf`. GRUB's kernel selection is independent of this
+file. The launcher accepts local bundles only with Secure Boot off.
