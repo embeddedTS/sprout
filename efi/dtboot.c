@@ -10,7 +10,10 @@ extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
 #define MAX_FIT_SIZE (8U * 1024U * 1024U)
 #define FIXUP_AND_RESERVE 3
 
+/* EFI_DTB_TABLE_GUID */
 static EFI_GUID fdt_guid = {0xb1b621d5,0xf19c,0x41a5,{0x83,0x0b,0xd9,0x15,0x2c,0x69,0xaa,0xe0}};
+
+/* EFI_DT_FIXUP_PROTOCOL_GUID */
 static EFI_GUID fixup_guid = {0xe617d64c,0xfe08,0x46da,{0xf4,0xdc,0xbb,0xd5,0x87,0x0c,0x73,0x00}};
 
 struct dt_fixup {
