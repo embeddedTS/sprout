@@ -89,3 +89,27 @@ device trees, or run `sprout efi-dtbs` to return to newest. If Linux cannot
 boot, mount the ESP from rescue media and swap the two lines of
 `EFI/embeddedts/dtbs.conf`. GRUB's kernel selection is independent of this
 file. The launcher accepts local bundles only with Secure Boot off.
+
+## Optional GRUB entry without an initramfs
+
+On a qualified i.MX image with plain ext4 on eMMC, put the installed Linux
+kernel flavour (the suffix after its release number) on a single line in
+`/etc/sprout/grub-no-initramfs` and run `sudo update-grub`. For example, on
+a TS-9370 using the embeddedTS NXP kernel:
+
+```sh
+printf '%s\n' ts-tsimx93-nxp | sudo tee /etc/sprout/grub-no-initramfs
+sudo update-grub
+```
+
+The menu entry follows the newest installed kernel of that flavour. Qualify
+the flavour for direct root mounting on the target hardware before enabling
+the entry. The kernel needs built-in support for the partition table, eMMC
+controller, and ext4. The generator checks the root device and storage and
+filesystem kernel settings.
+
+To boot the entry automatically, set `GRUB_DEFAULT=sprout-no-initramfs` in
+a local file such as `/etc/default/grub.d/99-sprout-default.cfg` and rerun
+`sudo update-grub`. The entry ID stays the same across kernel updates. The
+ordinary Debian entries with initramfs remain available. Remove the policy
+file and any default override, then rerun `sudo update-grub`, to opt out.

@@ -2,6 +2,10 @@
 set -eu
 
 [ -f /etc/sprout/efi.conf ] || [ -f /etc/sprout/fit.conf ] || [ -f /etc/sprout/extlinux.conf ] || exit 0
+if [ -f /etc/sprout/efi.conf ] && ! mountpoint -q /boot/efi; then
+    echo "sprout: skipping EFI DT refresh because /boot/efi is not mounted" >&2
+    exit 0
+fi
 case "$0" in
     */postrm.d/*) exec /usr/bin/sprout update --exclude "$1" ;;
     *) exec /usr/bin/sprout update ;;

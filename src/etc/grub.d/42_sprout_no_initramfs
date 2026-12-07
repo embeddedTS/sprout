@@ -1,0 +1,43 @@
+#!/bin/sh
+# Only emit an entry for a locally qualified kernel flavour and physical eMMC root.
+set -e
+
+policy=/etc/sprout/grub-no-initramfs
+[ -r "$policy" ] || exit 0
+IFS= read -r flavour < "$policy" || exit 0
+case "$flavour" in
+    ''|*[!a-zA-Z0-9._+-]*) exit 0 ;;
+esac
+
+case "${GRUB_DEVICE:-}" in
+    /dev/mmcblk[0-9]*p[0-9]*) ;;
+    *) exit 0 ;;
+esac
+disk=${GRUB_DEVICE##*/}
+disk=${disk%p*}
+[ "$(cat "/sys/class/block/$disk/device/type" 2>/dev/null)" = MMC ] || exit 0
+type=$(blkid -s TYPE -o value "$GRUB_DEVICE") || exit 0
+[ "$type" = ext4 ] || exit 0
+partuuid=$(blkid -s PARTUUID -o value "$GRUB_DEVICE") || exit 0
+case "$partuuid" in
+    ''|*[!a-fA-F0-9-]*) exit 0 ;;
+esac
+
+. /usr/share/grub/grub-mkconfig_lib
+
+kernel=$(printf '%s\n' /boot/vmlinuz-*-"$flavour" | version_sort | tail -n 1)
+[ -f "$kernel" ] || exit 0
+release=${kernel#/boot/vmlinuz-}
+config=/boot/config-$release
+for option in CONFIG_MMC CONFIG_MMC_BLOCK CONFIG_MMC_SDHCI_ESDHC_IMX CONFIG_EXT4_FS; do
+    grep -qx "$option=y" "$config" || exit 0
+done
+
+boot_setup=$(prepare_grub_to_access_device "$GRUB_DEVICE_BOOT") || exit 0
+kernel_path=$(make_system_path_relative_to_its_root "$kernel") || exit 0
+printf "menuentry 'Debian GNU/Linux (without initramfs)' --id sprout-no-initramfs {\n"
+printf '%s\n' "$boot_setup"
+printf "  linux '%s' %s %s root=PARTUUID=%s rootwait ro\n" \
+    "$(printf '%s\n' "$kernel_path" | grub_quote)" "${GRUB_CMDLINE_LINUX:-}" \
+    "${GRUB_CMDLINE_LINUX_DEFAULT:-}" "$partuuid"
+printf '}\n'
