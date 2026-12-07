@@ -344,17 +344,20 @@ def build_dtb_bundle(root, release, output, architecture, pattern):
         raise ValueError("invalid kernel release")
     directory = root / f"usr/lib/linux-image-{release}"
     dtbs = sorted(path for path in directory.rglob("*.dtb") if pattern.fullmatch(path.stem))
+    overlays = sorted(path for path in directory.rglob("*.dtbo") if pattern.fullmatch(path.stem))
     names = [dtb.stem for dtb in dtbs]
-    if not names or len(set(names)) != len(names):
+    image_names = names + [overlay.name for overlay in overlays]
+    if not names or len(set(image_names)) != len(image_names):
         raise ValueError("the installed kernel must supply uniquely named device trees")
-    if any(not CONFIG_NAME.fullmatch(f"conf-{name}") for name in names):
+    if any(not CONFIG_NAME.fullmatch(f"conf-{name}") for name in image_names):
         raise ValueError("a DTB filename is not suitable as a FIT node name")
 
     images = [
-        f'{path.stem} {{ description = "{path.stem}"; data = /incbin/({json.dumps(str(path.resolve()))}); '
+        f'{path.name if path.suffix == ".dtbo" else path.stem} {{ description = "{path.name}"; '
+        f'data = /incbin/({json.dumps(str(path.resolve()))}); '
         f'type = "flat_dt"; arch = "{architecture}"; compression = "none"; '
         'hash-1 { algo = "sha256"; }; };'
-        for path in dtbs
+        for path in (*dtbs, *overlays)
     ]
     configurations = [f'{name} {{ fdt = "{name}"; }};' for name in names]
     with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
@@ -366,6 +369,8 @@ def build_dtb_bundle(root, release, output, architecture, pattern):
         )))
         subprocess.run(["mkimage", "-f", str(its), str(fit)], check=True, stdout=subprocess.DEVNULL,
                        env=dict(os.environ, SOURCE_DATE_EPOCH="0"))
+        if fit.stat().st_size > 8 * 1024 * 1024:
+            raise ValueError(f"EFI device-tree FIT exceeds 8 MiB for {release}")
         with fit.open("rb") as stream:
             publish(output, lambda destination: shutil.copyfileobj(stream, destination))
 
@@ -383,7 +388,13 @@ def update_efi_dtbs(root, esp, selected, excluded, require_entries=False):
         if not esp.is_mount():
             raise ValueError(f"mount the EFI System Partition at {esp} before updating its device trees")
 
-    directory = esp / "EFI/embeddedts"
+    layout = settings["efi"].get("layout", "legacy")
+    if layout not in ("single", "legacy"):
+        raise ValueError("EFI DT bundle layout must be single or legacy")
+    if layout == "single":
+        directory = esp / "EFI/sprout"
+    else:
+        directory = esp / "EFI/embeddedts"
     directory.mkdir(parents=True, exist_ok=True)
     with (root / "boot/.sprout.lock").open("a") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
@@ -395,6 +406,12 @@ def update_efi_dtbs(root, esp, selected, excluded, require_entries=False):
             raise ValueError("no installed kernels for the EFI device-tree selector")
         if selected is not None and selected not in versions:
             raise ValueError(f"kernel {selected} is not installed")
+        if layout == "single":
+            if versions and settings["efi"].getboolean("update_bundle", True):
+                version = selected or versions[0]
+                build_dtb_bundle(root, version, directory / "dtbs.itb", architecture, pattern)
+                print(f"Sprout DT boot: EFI device trees {version}")
+            return
         bundles = {}
         with tempfile.TemporaryDirectory(dir=root / "boot") as work:
             fit = Path(work) / "dtbs.itb"
@@ -402,8 +419,6 @@ def update_efi_dtbs(root, esp, selected, excluded, require_entries=False):
                 if len(version) > 96:
                     raise ValueError(f"kernel release exceeds 96 characters: {version}")
                 build_dtb_bundle(root, version, fit, architecture, pattern)
-                if fit.stat().st_size > 8 * 1024 * 1024:
-                    raise ValueError(f"EFI device-tree FIT exceeds 8 MiB for {version}")
                 bundles[version] = publish_fit(fit, directory, version, verify_existing=True)
         if selected:
             versions.remove(selected)

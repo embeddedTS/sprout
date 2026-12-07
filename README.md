@@ -113,3 +113,21 @@ a local file such as `/etc/default/grub.d/99-sprout-default.cfg` and rerun
 `sudo update-grub`. The entry ID stays the same across kernel updates. The
 ordinary Debian entries with initramfs remain available. Remove the policy
 file and any default override, then rerun `sudo update-grub`, to opt out.
+
+## Sprout DT boot
+
+The ARM EFI launcher source and build script live in `efi/`. Build the
+launcher with `efi/build-launcher.sh BUILT_SHIM_DIR LIBFDT_DIR DTB_FIT BOOTARM.EFI`.
+Install the supplied FIT on the ESP as `EFI/sprout/dtbs.itb`. The launcher
+selects the first DTB with the same primary compatible as U-Boot, applies
+the requested overlays, runs U-Boot's EFI DT fixups, and starts Debian shim.
+
+Set `layout = single` in the `[efi]` section of `/etc/sprout/efi.conf` when
+installing this launcher. Sprout then updates the one FIT in place. Existing
+EFI installations with no layout setting continue to use their older launcher
+and selector. Use `sprout efi-dtbs --select RELEASE` from a running or rescue
+system to regenerate the single file for an older installed kernel.
+
+The launcher pins the digest of the build-time FIT. Replacements are accepted
+only with Secure Boot explicitly off. For a pinned deployment, set
+`update_bundle = false` and deploy the launcher and its matching FIT together.
