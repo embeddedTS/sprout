@@ -102,20 +102,69 @@ static EFI_STATUS read_file(EFI_FILE *root, CHAR16 *path, UINTN limit,
 	return status;
 }
 
-static BOOLEAN trusted_fit(const void *fit, UINTN size)
+#ifdef HAVE_TRUSTED_DTB_KEYS
+#include <openssl/obj_mac.h>
+
+/* OpenSSL interfaces supplied by the shim build libraries. */
+typedef struct rsa_st RSA;
+extern RSA *d2i_RSAPublicKey(RSA **key, const unsigned char **der, long len);
+extern int RSA_size(const RSA *key);
+extern int RSA_verify(int type, const unsigned char *digest, unsigned int digest_size,
+		      const unsigned char *signature, unsigned int signature_size, RSA *key);
+extern void RSA_free(RSA *key);
+
+static BOOLEAN signed_fit(EFI_FILE *root, const unsigned char *digest)
+{
+	void *signature;
+	UINTN signature_size;
+	UINTN i;
+
+	if (EFI_ERROR(read_file(root, L"\\EFI\\sprout\\dtbs.itb.sig", 512,
+				&signature, &signature_size)))
+		return FALSE;
+
+	for (i = 0; i < sizeof(trusted_dtb_keys) / sizeof(trusted_dtb_keys[0]); i++) {
+		const unsigned char *der = trusted_dtb_keys[i].der;
+		RSA *key = d2i_RSAPublicKey(NULL, &der, trusted_dtb_keys[i].size);
+		BOOLEAN valid;
+
+		if (!key)
+			continue;
+		valid = signature_size >= 256 && signature_size == (UINTN)RSA_size(key) &&
+			RSA_verify(NID_sha256, digest, SHA256_DIGEST_LENGTH,
+				   signature, signature_size, key) == 1;
+		RSA_free(key);
+		if (valid) {
+			FreePool(signature);
+			return TRUE;
+		}
+	}
+	FreePool(signature);
+	return FALSE;
+}
+#endif
+
+static BOOLEAN trusted_fit(EFI_FILE *root, const void *fit, UINTN size)
 {
 	UINT8 secure_boot;
 	UINTN variable_size = sizeof(secure_boot);
 	unsigned char digest[SHA256_DIGEST_LENGTH];
 
-	if (SHA256(fit, size, digest) &&
-	    !memcmp(digest, expected_digest, sizeof(digest)))
+	/* Skip authentication only when firmware explicitly reports it disabled. */
+	if (RT->GetVariable(L"SecureBoot", &EfiGlobalVariable, NULL,
+			    &variable_size, &secure_boot) == EFI_SUCCESS &&
+	    variable_size == sizeof(secure_boot) && secure_boot == 0)
 		return TRUE;
 
-	/* Only accept a locally generated replacement with Secure Boot off. */
-	return RT->GetVariable(L"SecureBoot", &EfiGlobalVariable, NULL,
-			       &variable_size, &secure_boot) == EFI_SUCCESS &&
-	       variable_size == sizeof(secure_boot) && !secure_boot;
+	if (!SHA256(fit, size, digest))
+		return FALSE;
+	if (!memcmp(digest, expected_digest, sizeof(digest)))
+		return TRUE;
+#ifdef HAVE_TRUSTED_DTB_KEYS
+	return signed_fit(root, digest);
+#else
+	return FALSE;
+#endif
 }
 
 static EFI_STATUS apply_overlays(const void *firmware, const void *fit, void *base)
@@ -191,15 +240,13 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 	if (!root)
 		return EFI_NOT_FOUND;
 	status = read_file(root, L"\\EFI\\sprout\\dtbs.itb", MAX_FIT_SIZE, &fit, &fit_size);
+	if (!EFI_ERROR(status) && !trusted_fit(root, fit, fit_size))
+		status = EFI_SECURITY_VIOLATION;
 	root->Close(root);
 	if (EFI_ERROR(status))
 		goto done;
 	if (fdt_check_full(fit, fit_size)) {
 		status = EFI_LOAD_ERROR;
-		goto done;
-	}
-	if (!trusted_fit(fit, fit_size)) {
-		status = EFI_SECURITY_VIOLATION;
 		goto done;
 	}
 	selected = choose_dtb(fit, firmware_fdt, &selected_name);

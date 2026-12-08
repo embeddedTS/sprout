@@ -1,13 +1,6 @@
 #!/bin/sh
-# Only emit an entry for a locally qualified kernel flavour and physical eMMC root.
+# Only emit an entry for the newest kernel when direct eMMC root mounting is supported.
 set -e
-
-policy=/etc/sprout/grub-no-initramfs
-[ -r "$policy" ] || exit 0
-IFS= read -r flavour < "$policy" || exit 0
-case "$flavour" in
-    ''|*[!a-zA-Z0-9._+-]*) exit 0 ;;
-esac
 
 case "${GRUB_DEVICE:-}" in
     /dev/mmcblk[0-9]*p[0-9]*) ;;
@@ -25,7 +18,7 @@ esac
 
 . /usr/share/grub/grub-mkconfig_lib
 
-kernel=$(printf '%s\n' /boot/vmlinuz-*-"$flavour" | version_sort | tail -n 1)
+kernel=$(printf '%s\n' /boot/vmlinuz-* | version_sort | tail -n 1)
 [ -f "$kernel" ] || exit 0
 release=${kernel#/boot/vmlinuz-}
 config=/boot/config-$release
