@@ -117,10 +117,22 @@ file and any default override, then rerun `sudo update-grub`, to opt out.
 ## Sprout DT boot
 
 The ARM EFI launcher source and build script live in `efi/`. Build the
-launcher with `efi/build-launcher.sh BUILT_SHIM_DIR LIBFDT_DIR DTB_FIT BOOTARM.EFI`.
-Install the supplied FIT on the ESP as `EFI/sprout/dtbs.itb`. The launcher
-selects the first DTB with the same primary compatible as U-Boot, applies
-the requested overlays, runs U-Boot's EFI DT fixups, and starts Debian shim.
+launcher with an explicit EFI System Partition path for the next executable.
+Install the build-time FIT on the ESP as `EFI/sprout/dtbs.itb`. The launcher
+selects the DTB by the firmware's primary compatible, applies the requested
+overlays, and runs U-Boot's EFI DT fixups before loading the next executable.
+
+For example, build an ARM32 launcher that starts Debian GRUB, or an ARM64
+launcher that starts Debian shim. Use a build directory for the target
+architecture.
+
+```sh
+efi/build-launcher.sh BUILT_SHIM_DIR LIBFDT_DIR DTB_FIT BOOTARM.EFI /EFI/debian/grubarm.efi
+CROSS_COMPILE=aarch64-linux-gnu- efi/build-launcher.sh BUILT_SHIM_DIR LIBFDT_DIR DTB_FIT BOOTAA64.EFI /EFI/debian/shimaa64.efi
+```
+
+Sprout loads the selected executable through UEFI `LoadImage()`, where
+firmware applies its Secure Boot policy.
 
 Set `layout = single` in the `[efi]` section of `/etc/sprout/efi.conf` when
 installing this launcher. Sprout then updates the one FIT in place. Existing

@@ -5,7 +5,7 @@
 #include <libfdt.h>
 extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
 #define SHA256_DIGEST_LENGTH 32
-#include "dtb_digest.h"
+#include "build_options.h"
 
 #define MAX_FIT_SIZE (8U * 1024U * 1024U)
 #define FIXUP_AND_RESERVE 3
@@ -169,8 +169,8 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 {
 	EFI_LOADED_IMAGE *loaded;
 	EFI_FILE *root;
-	EFI_HANDLE shim = NULL;
-	EFI_DEVICE_PATH *shim_path;
+	EFI_HANDLE next_image = NULL;
+	EFI_DEVICE_PATH *next_path;
 	EFI_STATUS status;
 	struct dt_fixup *fixup;
 	void *firmware_fdt = NULL;
@@ -230,16 +230,15 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 	status = BS->InstallConfigurationTable(&fdt_guid, selected_copy);
 	if (EFI_ERROR(status))
 		goto done;
-	Print(L"Sprout DT boot: device tree installed. Loading shim.\r\n");
-	Print(L"Sprout DT boot: selected %a\r\n", selected_name);
-	shim_path = FileDevicePath(loaded->DeviceHandle, L"\\EFI\\debian\\shimarm.efi");
-	if (!shim_path) {
+	Print(L"Sprout DT boot: selected %a, loading %s.\r\n", selected_name, next_payload);
+	next_path = FileDevicePath(loaded->DeviceHandle, next_payload);
+	if (!next_path) {
 		status = EFI_OUT_OF_RESOURCES;
 	} else {
-		status = BS->LoadImage(FALSE, image, shim_path, NULL, 0, &shim);
-		FreePool(shim_path);
+		status = BS->LoadImage(FALSE, image, next_path, NULL, 0, &next_image);
+		FreePool(next_path);
 		if (!EFI_ERROR(status))
-			status = BS->StartImage(shim, NULL, NULL);
+			status = BS->StartImage(next_image, NULL, NULL);
 	}
 	BS->InstallConfigurationTable(&fdt_guid, firmware_fdt);
 done:
@@ -248,6 +247,6 @@ done:
 	if (fit)
 		FreePool(fit);
 	if (EFI_ERROR(status))
-		Print(L"Sprout DT boot boot failed: %r\r\n", status);
+		Print(L"Sprout DT boot: boot failed: %r\r\n", status);
 	return status;
 }
