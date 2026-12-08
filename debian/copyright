@@ -5,6 +5,10 @@ Files: *
 Copyright: 2025-2026 embeddedTS
 License: BSD-2-Clause
 
+Files: efi/fit-regions.c
+Copyright: 2013 Google, Inc
+License: BSD-2-Clause
+
 License: BSD-2-Clause
  Redistribution and use in source and binary forms, with or without
  modification, are permitted provided that the following conditions are met:

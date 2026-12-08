@@ -9,5 +9,5 @@ Package: sprout
 Architecture: all
 Depends: ${misc:Depends}, device-tree-compiler, python3, u-boot-tools, util-linux
 Description: Boot assets for installed embeddedTS kernels
- Generates EFI device-tree FITs and supports FIT and extlinux boot menus.
- Refreshes boot assets after kernel installation or removal.
+ Generates EFI device-tree bundles for installed kernels and refreshes
+ them after kernel installation or removal.

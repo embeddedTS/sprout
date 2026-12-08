@@ -1,3 +1,10 @@
+sprout (0.8) unstable; urgency=medium
+
+  * Verify native DTB FIT signatures for EFI boot.
+  * Install EFI boot integration and drop extlinux and FIT script modes.
+
+ -- embeddedTS <support@embeddedts.com>  Tue, 08 Dec 2026 10:35:16 -0700
+
 sprout (0.7) unstable; urgency=medium
 
   * Require an explicit next EFI executable at launcher build time.

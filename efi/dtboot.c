@@ -3,6 +3,7 @@
 #include <efi.h>
 #include <efilib.h>
 #include <libfdt.h>
+#include "fit-regions.h"
 extern unsigned char *SHA256(const unsigned char *, size_t, unsigned char *);
 #define SHA256_DIGEST_LENGTH 32
 #include "build_options.h"
@@ -28,8 +29,27 @@ static const char *string_property(const void *fdt, int node, const char *name)
 	return value && size > 0 && memchr(value, 0, (size_t)size) ? value : NULL;
 }
 
+static BOOLEAN trusted_image(const void *fit, int config, int node,
+			     const void *data, int size)
+{
+	unsigned char digest[SHA256_DIGEST_LENGTH];
+	const char *name;
+	const void *expected;
+	int hash, length;
+
+	if (config < 0)
+		return TRUE;
+	name = fdt_get_name(fit, node, NULL);
+	if (!name || fdt_stringlist_search(fit, config, "fdt", name) < 0)
+		return FALSE;
+	hash = fdt_subnode_offset(fit, node, "hash-1");
+	expected = fdt_getprop(fit, hash, "value", &length);
+	return expected && length == sizeof(digest) &&
+	       SHA256(data, size, digest) && !memcmp(digest, expected, sizeof(digest));
+}
+
 static const void *choose_dtb(const void *fit, const void *firmware_fdt,
-			      const char **selected_name)
+			      const char **selected_name, int config)
 {
 	int images = fdt_path_offset(fit, "/images");
 	int node;
@@ -53,7 +73,8 @@ static const void *choose_dtb(const void *fit, const void *firmware_fdt,
 		memmove(dtb, data, size);
 		compatible = fdt_check_full(dtb, size) ? NULL :
 			string_property(dtb, 0, "compatible");
-		if (compatible && !strcmp(compatible, firmware_compatible)) {
+		if (compatible && !strcmp(compatible, firmware_compatible) &&
+		    trusted_image(fit, config, node, data, size)) {
 			FreePool(dtb);
 			*selected_name = fdt_get_name(fit, node, NULL);
 			return data;
@@ -61,6 +82,21 @@ static const void *choose_dtb(const void *fit, const void *firmware_fdt,
 		FreePool(dtb);
 	}
 	return NULL;
+}
+
+static EFI_STATUS start_payload(EFI_HANDLE image, EFI_LOADED_IMAGE *parent)
+{
+#ifdef SPROUT_FORWARD_LOAD_OPTIONS
+	EFI_LOADED_IMAGE *child;
+	EFI_STATUS status;
+
+	status = BS->HandleProtocol(image, &LoadedImageProtocol, (void **)&child);
+	if (EFI_ERROR(status))
+		return status;
+	child->LoadOptions = parent->LoadOptions;
+	child->LoadOptionsSize = parent->LoadOptionsSize;
+#endif
+	return BS->StartImage(image, NULL, NULL);
 }
 
 static EFI_STATUS read_file(EFI_FILE *root, CHAR16 *path, UINTN limit,
@@ -113,16 +149,121 @@ extern int RSA_verify(int type, const unsigned char *digest, unsigned int digest
 		      const unsigned char *signature, unsigned int signature_size, RSA *key);
 extern void RSA_free(RSA *key);
 
-static BOOLEAN signed_fit(EFI_FILE *root, const unsigned char *digest)
-{
-	void *signature;
-	UINTN signature_size;
-	UINTN i;
+#define MAX_IMAGES 128
+#define MAX_NODES (2 + 2 * MAX_IMAGES)
+#define MAX_REGIONS (20 + 7 * MAX_NODES)
+struct fit_verify_work {
+	struct fdt_region regions[MAX_REGIONS];
+	char *nodes[MAX_NODES];
+	char paths[MAX_NODES][100];
+};
 
-	if (EFI_ERROR(read_file(root, L"\\EFI\\sprout\\dtbs.itb.sig", 512,
-				&signature, &signature_size)))
+static BOOLEAN signed_property_name(const void *fit, int node, const char *name,
+				    UINT32 strings_size)
+{
+	const struct fdt_property *property = fdt_get_property(fit, node, name, NULL);
+	UINT32 offset;
+
+	if (!property)
+		return FALSE;
+	offset = fdt32_to_cpu(property->nameoff);
+	return offset < strings_size && strlen(name) < strings_size - offset;
+}
+
+/* Reconstruct the native FIT regions from the configuration references.
+ * The signature node's hashed-nodes list is not itself authenticated.
+ */
+static BOOLEAN configuration_digest(const void *fit, int config, int signature,
+				    unsigned char *digest)
+{
+	static char *const excluded[] = {
+		"data", "data-size", "data-position", "data-offset",
+	};
+	const fdt32_t *strings;
+	struct fit_verify_work *work;
+	char path[120];
+	unsigned char *buffer;
+	UINTN fit_size = fdt_totalsize(fit), used = 0;
+	int images = fdt_path_offset(fit, "/images");
+	int count = fdt_stringlist_count(fit, config, "fdt");
+	int i, regions, length, nodes = 2;
+	UINT32 strings_size;
+	BOOLEAN valid = FALSE;
+
+	strings = fdt_getprop(fit, signature, "hashed-strings", &length);
+	if (!strings || length != 2 * sizeof(*strings) || fdt32_to_cpu(strings[0]))
+		return FALSE;
+	strings_size = fdt32_to_cpu(strings[1]);
+	if (!strings_size || strings_size > fdt_size_dt_strings(fit) ||
+	    images < 0 || count < 1 || count > MAX_IMAGES ||
+	    !signed_property_name(fit, config, "fdt", strings_size))
 		return FALSE;
 
+	work = AllocatePool(sizeof(*work));
+	buffer = AllocatePool(fit_size);
+	if (!work || !buffer)
+		goto done;
+	work->nodes[0] = "/";
+	work->nodes[1] = "/configurations/conf-dtbs";
+	for (i = 0; i < count; i++) {
+		const char *name = fdt_stringlist_get(fit, config, "fdt", i, NULL);
+		int image, hash;
+
+		if (!name || fdt_stringlist_search(fit, config, "fdt", name) != i)
+			goto done;
+		image = fdt_subnode_offset(fit, images, name);
+		hash = fdt_subnode_offset(fit, image, "hash-1");
+		if (image < 0 || hash < 0 || strcmp(name, fdt_get_name(fit, image, NULL)) ||
+		    !signed_property_name(fit, hash, "value", strings_size) ||
+		    fdt_get_path(fit, image, work->paths[nodes], sizeof(work->paths[0])))
+			goto done;
+		work->nodes[nodes] = work->paths[nodes];
+		nodes++;
+		if (fdt_get_path(fit, hash, work->paths[nodes], sizeof(work->paths[0])))
+			goto done;
+		work->nodes[nodes] = work->paths[nodes];
+		nodes++;
+	}
+	regions = fdt_find_regions(fit, work->nodes, nodes, excluded,
+				  sizeof(excluded) / sizeof(excluded[0]),
+				  work->regions, MAX_REGIONS, path, sizeof(path), 0);
+	if (regions < 1 || regions > MAX_REGIONS)
+		goto done;
+	for (i = 0; i < regions; i++) {
+		int offset = work->regions[i].offset;
+		int size = work->regions[i].size;
+
+		if (offset < 0 || size < 0 || (UINTN)offset > fit_size ||
+		    (UINTN)size > fit_size - offset || (UINTN)size > fit_size - used)
+			goto done;
+		memmove(buffer + used, (const unsigned char *)fit + offset, size);
+		used += size;
+	}
+	if (strings_size > fit_size - used)
+		goto done;
+	memmove(buffer + used, (const unsigned char *)fit + fdt_off_dt_strings(fit),
+		strings_size);
+	valid = SHA256(buffer, used + strings_size, digest) != NULL;
+done:
+	if (buffer)
+		FreePool(buffer);
+	if (work)
+		FreePool(work);
+	return valid;
+}
+
+static BOOLEAN verify_configuration(const void *fit, int config)
+{
+	unsigned char digest[SHA256_DIGEST_LENGTH];
+	int signature = fdt_subnode_offset(fit, config, "signature-1");
+	int size;
+	const unsigned char *value = fdt_getprop(fit, signature, "value", &size);
+	const char *algorithm = string_property(fit, signature, "algo");
+	UINTN i;
+
+	if (!value || !algorithm || strcmp(algorithm, "sha256,rsa3072") || size != 384 ||
+	    !configuration_digest(fit, config, signature, digest))
+		return FALSE;
 	for (i = 0; i < sizeof(trusted_dtb_keys) / sizeof(trusted_dtb_keys[0]); i++) {
 		const unsigned char *der = trusted_dtb_keys[i].der;
 		RSA *key = d2i_RSAPublicKey(NULL, &der, trusted_dtb_keys[i].size);
@@ -130,44 +271,27 @@ static BOOLEAN signed_fit(EFI_FILE *root, const unsigned char *digest)
 
 		if (!key)
 			continue;
-		valid = signature_size >= 256 && signature_size == (UINTN)RSA_size(key) &&
-			RSA_verify(NID_sha256, digest, SHA256_DIGEST_LENGTH,
-				   signature, signature_size, key) == 1;
+		valid = size == RSA_size(key) && RSA_verify(NID_sha256, digest,
+			  sizeof(digest), value, size, key) == 1;
 		RSA_free(key);
-		if (valid) {
-			FreePool(signature);
+		if (valid)
 			return TRUE;
-		}
 	}
-	FreePool(signature);
 	return FALSE;
 }
 #endif
 
-static BOOLEAN trusted_fit(EFI_FILE *root, const void *fit, UINTN size)
+static BOOLEAN secure_boot_off(void)
 {
 	UINT8 secure_boot;
-	UINTN variable_size = sizeof(secure_boot);
-	unsigned char digest[SHA256_DIGEST_LENGTH];
+	UINTN size = sizeof(secure_boot);
 
-	/* Skip authentication only when firmware explicitly reports it disabled. */
-	if (RT->GetVariable(L"SecureBoot", &EfiGlobalVariable, NULL,
-			    &variable_size, &secure_boot) == EFI_SUCCESS &&
-	    variable_size == sizeof(secure_boot) && secure_boot == 0)
-		return TRUE;
-
-	if (!SHA256(fit, size, digest))
-		return FALSE;
-	if (!memcmp(digest, expected_digest, sizeof(digest)))
-		return TRUE;
-#ifdef HAVE_TRUSTED_DTB_KEYS
-	return signed_fit(root, digest);
-#else
-	return FALSE;
-#endif
+	return RT->GetVariable(L"SecureBoot", &EfiGlobalVariable, NULL, &size,
+			       &secure_boot) == EFI_SUCCESS &&
+	       size == sizeof(secure_boot) && secure_boot == 0;
 }
 
-static EFI_STATUS apply_overlays(const void *firmware, const void *fit, void *base)
+static EFI_STATUS apply_overlays(const void *firmware, const void *fit, void *base, int config)
 {
 	int chosen = fdt_path_offset(firmware, "/chosen");
 	int images = fdt_path_offset(fit, "/images");
@@ -197,6 +321,8 @@ static EFI_STATUS apply_overlays(const void *firmware, const void *fit, void *ba
 		data = fdt_getprop(fit, node, "data", &size);
 		if (!data || size <= 0)
 			return EFI_LOAD_ERROR;
+		if (!trusted_image(fit, config, node, data, size))
+			return EFI_SECURITY_VIOLATION;
 		overlay = AllocatePool(size);
 		if (!overlay)
 			return EFI_OUT_OF_RESOURCES;
@@ -228,6 +354,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 	const void *selected = NULL;
 	const char *selected_name;
 	UINTN capacity, fit_size;
+	int config = -1;
 
 	InitializeLib(image, table);
 	status = BS->HandleProtocol(image, &LoadedImageProtocol, (void **)&loaded);
@@ -240,8 +367,6 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 	if (!root)
 		return EFI_NOT_FOUND;
 	status = read_file(root, L"\\EFI\\sprout\\dtbs.itb", MAX_FIT_SIZE, &fit, &fit_size);
-	if (!EFI_ERROR(status) && !trusted_fit(root, fit, fit_size))
-		status = EFI_SECURITY_VIOLATION;
 	root->Close(root);
 	if (EFI_ERROR(status))
 		goto done;
@@ -249,7 +374,18 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 		status = EFI_LOAD_ERROR;
 		goto done;
 	}
-	selected = choose_dtb(fit, firmware_fdt, &selected_name);
+	if (!secure_boot_off()) {
+#ifdef HAVE_TRUSTED_DTB_KEYS
+		config = fdt_path_offset(fit, "/configurations/conf-dtbs");
+		if (config < 0 || !verify_configuration(fit, config))
+#endif
+		{
+			status = EFI_SECURITY_VIOLATION;
+			goto done;
+		}
+		Print(L"Sprout DT boot: FIT signature verified.\r\n");
+	}
+	selected = choose_dtb(fit, firmware_fdt, &selected_name, config);
 	if (!selected) {
 		status = EFI_NOT_FOUND;
 		goto done;
@@ -265,7 +401,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 		status = EFI_LOAD_ERROR;
 		goto done;
 	}
-	status = apply_overlays(firmware_fdt, fit, selected_copy);
+	status = apply_overlays(firmware_fdt, fit, selected_copy, config);
 	if (EFI_ERROR(status))
 		goto done;
 	status = BS->LocateProtocol(&fixup_guid, NULL, (VOID **)&fixup);
@@ -285,7 +421,7 @@ EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE *table)
 		status = BS->LoadImage(FALSE, image, next_path, NULL, 0, &next_image);
 		FreePool(next_path);
 		if (!EFI_ERROR(status))
-			status = BS->StartImage(next_image, NULL, NULL);
+			status = start_payload(next_image, loaded);
 	}
 	BS->InstallConfigurationTable(&fdt_guid, firmware_fdt);
 done:

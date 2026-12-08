@@ -1,14 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if (( $# < 5 || $# > 6 )); then
-    echo "Usage: $0 BUILT_SHIM_DIR LIBFDT_SOURCE DTB_FIT OUTPUT_EFI NEXT_PAYLOAD [PUBLIC_KEY_DIR]" >&2
+if (( $# < 4 || $# > 5 )); then
+    echo "Usage: $0 BUILT_SHIM_DIR LIBFDT_SOURCE OUTPUT_EFI NEXT_PAYLOAD [PUBLIC_KEY_DIR]" >&2
     exit 2
 fi
 shim=$(realpath "$1")
 libfdt=$(realpath "$2")
-fit=$(realpath "$3")
-output=$4
+output=$3
 source=$(dirname "$(realpath "$0")")
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
@@ -20,32 +19,31 @@ case $("$cc" -dumpmachine) in
     aarch64*) arch=aarch64; format=pei-aarch64-little; cflags+=(-mstrict-align) ;;
     *) echo "Unsupported EFI target: $("$cc" -dumpmachine)" >&2; exit 2 ;;
 esac
-python3 - "$fit" "$work/build_options.h" "$5" "${6-}" <<'PY'
-from hashlib import sha256
+if [[ ${SPROUT_FORWARD_LOAD_OPTIONS:-0} == 1 ]]; then
+    cflags+=(-DSPROUT_FORWARD_LOAD_OPTIONS)
+fi
+python3 - "$work/build_options.h" "$4" "${5-}" <<'PY'
 from pathlib import Path
 import re
 import subprocess
 import sys
 
-payload = sys.argv[3].replace("/", "\\")
+payload = sys.argv[2].replace("/", "\\")
 if not payload.startswith("\\") or any(
     part in ("", ".", "..") for part in payload[1:].split("\\")
 ):
     sys.exit("NEXT_PAYLOAD must be an absolute EFI System Partition path")
 
-digest = sha256(Path(sys.argv[1]).read_bytes()).digest()
-digest_bytes = ", ".join(f"0x{byte:02x}" for byte in digest)
 path_bytes = payload.encode("utf-16-le")
 path_units = ", ".join(
     f"0x{int.from_bytes(path_bytes[i:i + 2], 'little'):04x}"
     for i in range(0, len(path_bytes), 2)
 )
 header = (
-    f"static const unsigned char expected_digest[] = {{{digest_bytes}}};\n"
     f"static CHAR16 next_payload[] = {{{path_units}, 0}};\n"
 )
-if sys.argv[4]:
-    key_dir = Path(sys.argv[4])
+if sys.argv[3]:
+    key_dir = Path(sys.argv[3])
     keys = sorted(p for p in key_dir.iterdir() if p.suffix in (".pem", ".crt"))
     if not keys:
         sys.exit("PUBLIC_KEY_DIR must contain an RSA public key (.pem) or certificate (.crt)")
@@ -58,8 +56,8 @@ if sys.argv[4]:
             ["openssl", "rsa", "-pubin", "-text", "-noout"], input=pem,
         )
         bits = re.match(rb"Public-Key: \((\d+) bit\)", description)
-        if not bits or not 2048 <= int(bits[1]) <= 4096:
-            sys.exit(f"{key}: expected a 2048- to 4096-bit RSA public key")
+        if not bits or int(bits[1]) != 3072:
+            sys.exit(f"{key}: expected a 3072-bit RSA public key")
         der = subprocess.check_output(
             ["openssl", "rsa", "-pubin", "-RSAPublicKey_out", "-outform", "DER"],
             input=pem,
@@ -73,18 +71,19 @@ if sys.argv[4]:
         "static const struct { const unsigned char *der; UINTN size; } trusted_dtb_keys[] = {\n"
         + "".join(entries) + "};\n"
     )
-Path(sys.argv[2]).write_text(header)
+Path(sys.argv[1]).write_text(header)
 PY
 
 "$cc" "${cflags[@]}" \
     -I"$shim/gnu-efi/inc" -I"$shim/gnu-efi/inc/$arch" -I"$libfdt" -I"$work" -idirafter "$shim/Cryptlib/Include" \
     -c "$source/dtboot.c" -o "$work/dtboot.o"
+"$cc" "${cflags[@]}" -I"$libfdt" -c "$source/fit-regions.c" -o "$work/fit-regions.o"
 "$cc" "${cflags[@]}" -c "$source/memory.c" -o "$work/memory.o"
 for name in fdt fdt_ro fdt_rw fdt_wip fdt_overlay fdt_addresses fdt_check; do
     "$cc" "${cflags[@]}" -I"$libfdt" -c "$libfdt/$name.c" -o "$work/$name.o"
 done
 crypto_libraries=()
-if [[ -n ${6-} ]]; then
+if [[ -n ${5-} ]]; then
     # Keep Sprout's strtoul for libfdt overlay fixups.
     "${cross}objcopy" --weaken-symbol=strtoul \
         "$shim/Cryptlib/libcryptlib.a" "$work/libcryptlib.a"
@@ -93,7 +92,7 @@ fi
 
 "${cross}ld" -nostdlib -znocombreloc --hash-style=sysv -T "$shim/elf_${arch}_efi.lds" \
     -shared -Bsymbolic --defsym=EFI_SUBSYSTEM=0xa --no-undefined \
-    "$shim/gnu-efi/$arch/gnuefi/crt0-efi-$arch.o" "$work/dtboot.o" "$work/memory.o" "$work"/fdt*.o \
+    "$shim/gnu-efi/$arch/gnuefi/crt0-efi-$arch.o" "$work/dtboot.o" "$work/memory.o" "$work/fit-regions.o" "$work"/fdt*.o \
     "$shim/gnu-efi/$arch/lib/libefi.a" "$shim/gnu-efi/$arch/gnuefi/libgnuefi.a" \
     --start-group "${crypto_libraries[@]}" "$shim/Cryptlib/OpenSSL/libopenssl.a" "$shim/lib/lib.a" \
     "$("$cc" -print-libgcc-file-name)" --end-group -o "$work/dtboot.so"

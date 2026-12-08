@@ -38,46 +38,33 @@ entry on the target, you can set `GRUB_DEFAULT=sprout-no-initramfs` and run
 ## Building an EFI image
 
 The Sprout package installs the hooks and tools. The image build supplies the
-EFI launcher and its next executable. Generate the initial bundle from the
-staged root filesystem with `sprout efi-dtbs --root ROOT --esp ESP`, then
-pass that bundle to the launcher build. For example:
+EFI launcher and its next executable. For example:
 
 ```sh
-efi/build-launcher.sh SHIM_BUILD LIBFDT_SOURCE DTB_FIT BOOTARM.EFI /EFI/debian/grubarm.efi
-CROSS_COMPILE=aarch64-linux-gnu- efi/build-launcher.sh SHIM_BUILD LIBFDT_SOURCE DTB_FIT BOOTAA64.EFI /EFI/debian/shimaa64.efi
+efi/build-launcher.sh SHIM_BUILD LIBFDT_SOURCE BOOTARM.EFI /EFI/debian/grubarm.efi TRUSTED_KEYS
+CROSS_COMPILE=aarch64-linux-gnu- efi/build-launcher.sh SHIM_BUILD LIBFDT_SOURCE BOOTAA64.EFI /EFI/debian/shimaa64.efi TRUSTED_KEYS
 ```
 
-Use build libraries for the target architecture. Install the launcher in the
-ESP's EFI boot path and the bundle at `EFI/sprout/dtbs.itb`.
+Use build libraries for the target architecture. The optional key directory
+contains RSA-3072 public keys (`.pem`) or certificates (`.crt`). Install
+the launcher in the ESP's EFI boot path. Stage the selected kernel's DTB
+bundle with `sprout efi-dtbs --root ROOT --esp ESP`. Sprout copies the
+kernel package's signed bundle to `EFI/sprout/dtbs.itb` when available.
 
-When firmware explicitly reports Secure Boot is off, Sprout skips bundle
-authentication. Otherwise, Sprout accepts the bundle pinned at build time
-or any bundle signed by an embedded DTB signing key. To embed keys,
-pass a directory as the optional sixth build argument. Add one or more
-2048- to 4096-bit RSA public keys as PEM files (`.pem`) or PEM certificates
-(`.crt`). During a key rotation, build a launcher that trusts both keys
-before changing the signing key.
+Sprout uses native FIT configuration signatures. When Secure Boot is on or
+its state is unknown, Sprout verifies the configuration against its embedded
+keys and checks the bytes of each device tree it uses. A locally generated
+unsigned bundle can boot when firmware explicitly reports Secure Boot is
+off.
 
-Sign the complete FIT with RSA PKCS#1 v1.5 and SHA-256, then install the raw
-signature next to it as `EFI/sprout/dtbs.itb.sig`.
+## Direct Linux EFI boot
 
-```sh
-openssl dgst -sha256 -sign DTB_SIGNING_KEY -out dtbs.itb.sig dtbs.itb
-```
-
-Set `update_bundle = false` when the deployed bundle is updated by a signed
-release. This keeps local kernel hooks from replacing it with an unsigned
-bundle. The signature covers the complete FIT, including overlays.
-Firmware applies its verification policy separately to the next EFI
-executable.
-
-## Other U-Boot setups
-
-Sprout also supports extlinux with `/etc/sprout/extlinux.conf` and embedded
-FIT scripts with `/etc/sprout/fit.conf`. These modes require matching U-Boot
-support. Sprout can generate unsigned FITs locally when the kernel package
-supplies none. Set `allow_unsigned_fallback = false` in the `[boot]` section
-to require package-supplied FITs.
+Release packages built with EFI signing supply signed ARM32 and ARM64
+launchers in `/usr/lib/sprout`. Their next executable is
+`/EFI/sprout/linux.efi` on the ESP. Place the signed EFI kernel from its
+Debian package at that path. The launcher forwards U-Boot's EFI load
+options to Linux. Set the root options in U-Boot and use
+`initrd=\EFI\sprout\initrd.img` if the image uses a separate initramfs.
 
 ## License
 

@@ -1,8 +1,8 @@
 #!/bin/sh
 set -eu
 
-[ -f /etc/sprout/efi.conf ] || [ -f /etc/sprout/fit.conf ] || [ -f /etc/sprout/extlinux.conf ] || exit 0
-if [ -f /etc/sprout/efi.conf ] && ! mountpoint -q /boot/efi; then
+[ -f /etc/sprout/efi.conf ] || exit 0
+if ! mountpoint -q /boot/efi; then
     echo "sprout: skipping EFI DT refresh because /boot/efi is not mounted" >&2
     exit 0
 fi
