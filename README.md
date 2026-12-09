@@ -1,6 +1,6 @@
 # Sprout
 
-Sprout generates `/boot/boot.scr` for U-Boot Standard Boot on Arm. Install
+Sprout generates a FIT-format `/boot/boot.scr` for U-Boot Standard Boot on Arm. Install
 Sprout and a kernel package that supplies
 `/usr/lib/linux-image-<release>/kernel.itb` on the bootable root partition.
 

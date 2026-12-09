@@ -1,0 +1,26 @@
+/dts-v1/;
+
+/ {
+    description = "Sprout native boot";
+
+    images {
+        script-1 {
+            description = "Sprout boot script";
+            data = /incbin/("boot.cmd");
+            type = "script";
+            arch = "@ARCH@";
+            compression = "none";
+            hash-1 {
+                algo = "sha256";
+            };
+        };
+    };
+
+    configurations {
+        default = "sprout";
+        sprout {
+            description = "Sprout native boot";
+            script = "script-1";
+        };
+    };
+};

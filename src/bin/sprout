@@ -55,8 +55,14 @@ def update(root, arch, exclude):
     output = boot / "boot.scr"
     releases = ordered_kernels(root, exclude)
     if not releases:
-        if output.exists() and output.read_bytes()[32:64].startswith(b"Sprout native boot"):
-            output.unlink()
+        if output.exists():
+            image = subprocess.run(
+                ["fdtget", str(output), "/", "description"],
+                capture_output=True, text=True, check=False,
+            )
+            if (image.stdout.strip() == "Sprout native boot"
+                    or output.read_bytes()[32:64].startswith(b"Sprout native boot")):
+                output.unlink()
         return
 
     overlays = sorted(path.name for path in (boot / "overlays.d").glob("*.dtbo"))
@@ -68,14 +74,17 @@ def update(root, arch, exclude):
         f"setenv sprout_local_overlays '{' '.join(overlays)}'\n"
         f"setenv sprout_initramfs {settings['INITRAMFS']}\n"
     )
-    script += (Path(__file__).resolve().parent.parent / "share/sprout/boot.cmd").read_text()
+    source_template = Path(__file__).resolve().parent.parent / "share/sprout/boot.cmd"
+    script += source_template.read_text()
     with tempfile.TemporaryDirectory(prefix=".sprout-", dir=boot) as tmp:
         source = Path(tmp) / "boot.cmd"
+        manifest = Path(tmp) / "boot.its"
         image = Path(tmp) / "boot.scr"
         source.write_text(script)
+        template = source_template.with_name("boot.its").read_text()
+        manifest.write_text(template.replace("@ARCH@", arch))
         subprocess.run(
-            ["mkimage", "-A", arch, "-T", "script", "-C", "none",
-             "-n", "Sprout native boot", "-d", str(source), str(image)],
+            ["mkimage", "-f", str(manifest), str(image)],
             check=True,
             stdout=subprocess.DEVNULL,
         )
