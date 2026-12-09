@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
-"""Generate the U-Boot script for the installed Sprout kernel FITs."""
+"""Stage installed kernels and generate their U-Boot boot script."""
 
 import argparse
+import fcntl
 import functools
+import gzip
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
@@ -36,9 +39,11 @@ def ordered_kernels(root, exclude):
 
     # Use Debian comparison so numeric kernel and prerelease versions sort correctly.
     releases = []
-    for fit in (root / "usr/lib").glob("linux-image-*/kernel.itb"):
-        release = fit.parent.name.removeprefix("linux-image-")
-        if release != exclude and SAFE_NAME.fullmatch(release):
+    for kernel in (root / "boot").glob("vmlinuz-*"):
+        release = kernel.name.removeprefix("vmlinuz-")
+        dtbs = root / "usr/lib" / f"linux-image-{release}"
+        if (release != exclude and SAFE_NAME.fullmatch(release) and kernel.is_file()
+                and any(dtbs.rglob("*.dtb"))):
             releases.append(release)
     return sorted(
         releases,
@@ -49,10 +54,60 @@ def ordered_kernels(root, exclude):
     )
 
 
+def stage_release(root, boot, release, arch, kernel_name):
+    source = boot / f"vmlinuz-{release}"
+    directory = root / "usr/lib" / f"linux-image-{release}"
+    files = {}
+    for asset in sorted(directory.rglob("*")):
+        if asset.suffix not in (".dtb", ".dtbo") or not asset.is_file():
+            continue
+        if not SAFE_NAME.fullmatch(asset.name) or asset.name in files:
+            raise ValueError(f"Invalid or duplicate DTB filename: {asset}")
+        files[asset.name] = asset
+
+    with tempfile.TemporaryDirectory(prefix=".sprout-", dir=boot) as tmp:
+        staging = Path(tmp)
+        image = staging / kernel_name
+        with source.open("rb") as stream:
+            compressed = arch == "arm64" and stream.read(2) == b"\x1f\x8b"
+        if compressed:
+            with gzip.open(source, "rb") as stream, image.open("wb") as output:
+                shutil.copyfileobj(stream, output)
+        else:
+            shutil.copyfile(source, image)
+        with image.open("rb") as stream:
+            header = stream.read(64)
+        magic = header[36:40] == b"\x18\x28\x6f\x01" if arch == "arm" else header[56:60] == b"ARM\x64"
+        if not magic:
+            raise ValueError(f"{source}: incompatible kernel image for {arch}")
+
+        dtbs = boot / f"dtbs-{release}"
+        dtbs.mkdir(exist_ok=True)
+        for name, asset in files.items():
+            staged = staging / name
+            shutil.copyfile(asset, staged)
+            os.replace(staged, dtbs / name)
+        os.replace(image, boot / f"{kernel_name}-{release}")
+        for staged in dtbs.iterdir():
+            if staged.suffix in (".dtb", ".dtbo") and staged.name not in files:
+                staged.unlink()
+
+
+def remove_release(boot, release, kernel_name):
+    if release is None or not SAFE_NAME.fullmatch(release):
+        return
+    (boot / f"{kernel_name}-{release}").unlink(missing_ok=True)
+    dtbs = boot / f"dtbs-{release}"
+    if dtbs.is_dir():
+        shutil.rmtree(dtbs)
+
+
 def update(root, arch, exclude):
     settings = options(root)
     boot = root / "boot"
     output = boot / "boot.scr"
+    kernel_name = "zImage" if arch == "arm" else "Image"
+    boot_command = "bootz" if arch == "arm" else "booti"
     releases = ordered_kernels(root, exclude)
     if not releases:
         if output.exists():
@@ -63,13 +118,19 @@ def update(root, arch, exclude):
             if (image.stdout.strip() == "Sprout native boot"
                     or output.read_bytes()[32:64].startswith(b"Sprout native boot")):
                 output.unlink()
+        remove_release(boot, exclude, kernel_name)
         return
 
     overlays = sorted(path.name for path in (boot / "overlays.d").glob("*.dtbo"))
     for name in overlays:
         if not SAFE_NAME.fullmatch(name):
             raise ValueError(f"Unsupported overlay filename: {name}")
+    for release in releases:
+        stage_release(root, boot, release, arch, kernel_name)
     script = (
+        f"setenv sprout_default {releases[0]}\n"
+        f"setenv sprout_kernel_name {kernel_name}\n"
+        f"setenv sprout_boot_command {boot_command}\n"
         f"setenv sprout_releases '{' '.join(releases)}'\n"
         f"setenv sprout_local_overlays '{' '.join(overlays)}'\n"
         f"setenv sprout_initramfs {settings['INITRAMFS']}\n"
@@ -89,6 +150,7 @@ def update(root, arch, exclude):
             stdout=subprocess.DEVNULL,
         )
         os.replace(image, output)
+    remove_release(boot, exclude, kernel_name)
 
 
 def main():
@@ -105,7 +167,9 @@ def main():
     if arch is None:
         parser.error("native Sprout boot supports armel, armhf and arm64")
     try:
-        update(args.root, arch, args.exclude)
+        with (args.root / "boot/.sprout.lock").open("a") as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX)
+            update(args.root, arch, args.exclude)
     except (OSError, ValueError, subprocess.CalledProcessError) as exc:
         parser.exit(1, f"sprout: {exc}\n")
 

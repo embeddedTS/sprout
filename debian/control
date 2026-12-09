@@ -9,5 +9,5 @@ Package: sprout
 Architecture: all
 Depends: ${misc:Depends}, device-tree-compiler, python3, u-boot-tools
 Description: Boot assets for installed embeddedTS kernels
- Generates a U-Boot Boot Standard script for installed kernel FITs and refreshes
+ Generates a U-Boot Boot Standard script for installed kernels and refreshes
  them after kernel installation or removal.

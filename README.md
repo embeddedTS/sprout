@@ -1,21 +1,34 @@
 # Sprout
 
-Sprout generates a FIT-format `/boot/boot.scr` for U-Boot Standard Boot on Arm. Install
-Sprout and a kernel package that supplies
-`/usr/lib/linux-image-<release>/kernel.itb` on the bootable root partition.
+Sprout generates a FIT-format `/boot/boot.scr` for U-Boot Standard Boot on
+Arm. The kernel, device trees, and initramfs are separate files.
 
-The script selects the base device tree using U-Boot's `fdtfile`. Where
-supported, it applies overlays for detected extension boards from the kernel
-FIT. It then applies the `.dtbo` files in `/boot/overlays.d/` in filename order.
-Use numeric prefixes to control that order.
+Install Sprout and an Arm kernel package that provides
+`/boot/vmlinuz-<release>` and DTBs in `/usr/lib/linux-image-<release>/`.
+Sprout stages the kernel as `/boot/zImage-<release>` on 32-bit Arm or
+`/boot/Image-<release>` on Arm64 and copies its device trees into
+`/boot/dtbs-<release>/`. U-Boot uses `fdtfile` to pick the base device tree.
+
+Where supported, U-Boot applies detected extension overlays from the selected
+release's DTB directory. It then applies `/boot/overlays.d/*.dtbo` in filename
+order. Use numeric prefixes to control the order.
+
+Sprout defaults to the newest installed release. To pick another installed
+release for one boot, run at the U-Boot prompt:
+
+```text
+setenv sprout_release 6.18.67.1-ts-tsimx6ul
+bootflow scan -b
+```
+
+Use `saveenv` to keep the selection across reboots. If the candidate fails
+before Linux takes control, the script tries the other installed releases.
+A failure after handoff requires manual recovery.
 
 Set `INITRAMFS=no` in `/etc/sprout.conf` to skip the initramfs. Run
 `update-sprout` after editing this setting or changing local overlays.
-Kernel and initramfs package hooks also regenerate the script.
+Kernel and initramfs package hooks also refresh the boot files.
 
-If an installed kernel fails before Linux takes control, the script tries the
-next installed kernel FIT. A failure after handoff requires a manual recovery.
-
-The firmware needs the script boot method, native FIT boot, `imxtract`,
-`setexpr` with regex support, and the FDT commands. The generated script uses
-the root partition found by Standard Boot.
+The firmware needs the Standard Boot script method, the FDT commands, and
+`bootz` on 32-bit Arm or `booti` on Arm64. The root filesystem and boot files
+must be on the partition found by Standard Boot.

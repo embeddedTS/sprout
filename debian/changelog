@@ -1,3 +1,10 @@
+sprout (0.12) unstable; urgency=medium
+
+  * Stage versioned kernels and device trees for native Linux boot.
+  * Allow a U-Boot environment override of the default kernel release.
+
+ -- embeddedTS <support@embeddedts.com>  Wed, 09 Dec 2026 15:51:22 -0700
+
 sprout (0.11) unstable; urgency=medium
 
   * Wrap boot.scr in FIT for U-Boot builds with legacy images disabled.
