@@ -1,194 +1,104 @@
 #!/usr/bin/env python3
-"""Prepare EFI device-tree bundles for installed Linux kernels."""
+"""Generate the U-Boot script for the installed Sprout kernel FITs."""
 
 import argparse
-import configparser
-import fcntl
-from functools import cmp_to_key
-import hashlib
-import json
+import functools
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
-import sys
 import tempfile
 
-
-VERSION = re.compile(r"[0-9][A-Za-z0-9.+~-]*")
-CONFIG_NAME = re.compile(r"conf-[A-Za-z0-9,._+-]+")
-EFI_FIT_NAME = re.compile(r"linux-[0-9][A-Za-z0-9.+~-]{0,95}-[0-9a-f]{64}\.itb")
-EFI_CONFIG = "etc/sprout/efi.conf"
+SAFE_NAME = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+~-]*\Z")
 
 
-def compare_versions(left, right):
-    if left == right:
-        return 0
-    newer = subprocess.run(["dpkg", "--compare-versions", left, "gt", right], check=False)
-    return 1 if newer.returncode == 0 else -1
+def options(root):
+    result = {"INITRAMFS": "yes"}
+    config = root / "etc/sprout.conf"
+    if config.exists():
+        for line in config.read_text().splitlines():
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+            key, sep, value = line.partition("=")
+            key, value = key.strip(), value.strip()
+            if not sep or key != "INITRAMFS" or value not in ("yes", "no"):
+                raise ValueError(f"{config}: invalid setting: {line}")
+            result[key] = value
+    return result
 
 
-def publish(path, write):
-    with tempfile.NamedTemporaryFile(dir=path.parent, prefix=".sprout-", delete=False) as stream:
-        pending = Path(stream.name)
-        try:
-            write(stream)
-            os.fchmod(stream.fileno(), 0o644)
-            stream.flush()
-            os.fsync(stream.fileno())
-            os.replace(pending, path)
-            directory = os.open(path.parent, os.O_RDONLY | os.O_DIRECTORY)
-            try:
-                os.fsync(directory)
-            finally:
-                os.close(directory)
-        finally:
-            pending.unlink(missing_ok=True)
+def ordered_kernels(root, exclude):
+    def compare(left, right):
+        return subprocess.run(
+            ["dpkg", "--compare-versions", left, "lt", right], check=False
+        ).returncode == 0
+
+    # Use Debian comparison so numeric kernel and prerelease versions sort correctly.
+    releases = []
+    for fit in (root / "usr/lib").glob("linux-image-*/kernel.itb"):
+        release = fit.parent.name.removeprefix("linux-image-")
+        if release != exclude and SAFE_NAME.fullmatch(release):
+            releases.append(release)
+    return sorted(
+        releases,
+        key=functools.cmp_to_key(
+            lambda left, right: -1 if compare(left, right) else int(compare(right, left))
+        ),
+        reverse=True,
+    )
 
 
-def publish_fit(source, destination, version, verify_existing=False):
-    with source.open("rb") as stream:
-        digest = hashlib.file_digest(stream, "sha256").hexdigest()
-        target = destination / f"linux-{version}-{digest}.itb"
-        exists = target.is_file()
-        if exists and verify_existing:
-            with target.open("rb") as current:
-                exists = hashlib.file_digest(current, "sha256").hexdigest() == digest
-        if not exists:
-            stream.seek(0)
-            publish(target, lambda output: shutil.copyfileobj(stream, output))
-    return target
+def update(root, arch, exclude):
+    settings = options(root)
+    boot = root / "boot"
+    output = boot / "boot.scr"
+    releases = ordered_kernels(root, exclude)
+    if not releases:
+        if output.exists() and output.read_bytes()[32:64].startswith(b"Sprout native boot"):
+            output.unlink()
+        return
 
-
-def build_dtb_bundle(root, release, output, architecture, pattern):
-    if not VERSION.fullmatch(release):
-        raise ValueError("invalid kernel release")
-    directory = root / f"usr/lib/linux-image-{release}"
-    dtbs = sorted(path for path in directory.rglob("*.dtb") if pattern.fullmatch(path.stem))
-    overlays = sorted(path for path in directory.rglob("*.dtbo") if pattern.fullmatch(path.stem))
-    names = [dtb.stem for dtb in dtbs]
-    image_names = names + [overlay.name for overlay in overlays]
-    if not names or len(set(image_names)) != len(image_names):
-        raise ValueError("the installed kernel must supply uniquely named device trees")
-    if any(not CONFIG_NAME.fullmatch(f"conf-{name}") for name in image_names):
-        raise ValueError("a DTB filename is not suitable as a FIT node name")
-
-    images = [
-        f'{path.name if path.suffix == ".dtbo" else path.stem} {{ description = "{path.name}"; '
-        f'data = /incbin/({json.dumps(str(path.resolve()))}); '
-        f'type = "flat_dt"; arch = "{architecture}"; compression = "none"; '
-        'hash-1 { algo = "sha256"; }; };'
-        for path in (*dtbs, *overlays)
-    ]
-    configurations = [f'{name} {{ fdt = "{name}"; }};' for name in names]
-    with tempfile.TemporaryDirectory(dir=output.parent) as temporary:
-        its = Path(temporary) / "device-trees.its"
-        fit = Path(temporary) / "device-trees.itb"
-        its.write_text("\n".join((
-            '/dts-v1/; / { description = "Sprout kernel device trees"; images {',
-            *images, '}; configurations {', *configurations, '}; };',
-        )))
-        subprocess.run(["mkimage", "-f", str(its), str(fit)], check=True, stdout=subprocess.DEVNULL,
-                       env=dict(os.environ, SOURCE_DATE_EPOCH="0"))
-        if fit.stat().st_size > 8 * 1024 * 1024:
-            raise ValueError(f"EFI device-tree FIT exceeds 8 MiB for {release}")
-        with fit.open("rb") as stream:
-            publish(output, lambda destination: shutil.copyfileobj(stream, destination))
-
-
-def update_efi_dtbs(root, esp, selected, excluded, require_entries=False):
-    settings = configparser.ConfigParser(interpolation=None)
-    with (root / EFI_CONFIG).open() as stream:
-        settings.read_file(stream)
-    architecture = settings["efi"]["arch"]
-    if architecture not in ("arm", "arm64"):
-        raise ValueError("EFI DT bundle architecture must be arm or arm64")
-    pattern = re.compile(settings["efi"].get("match", ".*"))
-    if esp is None:
-        esp = root / "boot/efi"
-        if not esp.is_mount():
-            raise ValueError(f"mount the EFI System Partition at {esp} before updating its device trees")
-
-    layout = settings["efi"].get("layout", "legacy")
-    if layout not in ("single", "legacy"):
-        raise ValueError("EFI DT bundle layout must be single or legacy")
-    if layout == "single":
-        directory = esp / "EFI/sprout"
-    else:
-        directory = esp / "EFI/embeddedts"
-    directory.mkdir(parents=True, exist_ok=True)
-    with (root / "boot/.sprout.lock").open("a") as lock:
-        fcntl.flock(lock, fcntl.LOCK_EX)
-        versions = [path.name.removeprefix("vmlinuz-") for path in (root / "boot").glob("vmlinuz-*")
-                    if path.is_file()]
-        versions = sorted((version for version in versions if version != excluded and VERSION.fullmatch(version)),
-                          key=cmp_to_key(compare_versions), reverse=True)
-        if require_entries and not versions:
-            raise ValueError("no installed kernels for the EFI device-tree selector")
-        if selected is not None and selected not in versions:
-            raise ValueError(f"kernel {selected} is not installed")
-        if layout == "single":
-            if versions and settings["efi"].getboolean("update_bundle", True):
-                version = selected or versions[0]
-                target = directory / "dtbs.itb"
-                packaged = root / f"usr/lib/linux-image-{version}/dtbs.itb"
-                if packaged.is_file():
-                    with packaged.open("rb") as source:
-                        publish(target, lambda destination: shutil.copyfileobj(source, destination))
-                else:
-                    build_dtb_bundle(root, version, target, architecture, pattern)
-                print(f"Sprout DT boot: EFI device trees {version}")
-            return
-        bundles = {}
-        with tempfile.TemporaryDirectory(dir=root / "boot") as work:
-            fit = Path(work) / "dtbs.itb"
-            for version in versions:
-                if len(version) > 96:
-                    raise ValueError(f"kernel release exceeds 96 characters: {version}")
-                build_dtb_bundle(root, version, fit, architecture, pattern)
-                bundles[version] = publish_fit(fit, directory, version, verify_existing=True)
-        if selected:
-            versions.remove(selected)
-            versions.insert(0, selected)
-        # Commit the selector only after all of its targets have been written.
-        selector = "".join(f"{bundles[version].name}\n" for version in versions[:2])
-        publish(directory / "dtbs.conf", lambda output: output.write(selector.encode("ascii")))
-        for fit in directory.iterdir():
-            if EFI_FIT_NAME.fullmatch(fit.name) and fit not in bundles.values():
-                fit.unlink()
-        if versions:
-            print(f"sprout: EFI device trees {versions[0]}" +
-                  (f", fallback {versions[1]}" if len(versions) > 1 else ""))
+    overlays = sorted(path.name for path in (boot / "overlays.d").glob("*.dtbo"))
+    for name in overlays:
+        if not SAFE_NAME.fullmatch(name):
+            raise ValueError(f"Unsupported overlay filename: {name}")
+    script = (
+        f"setenv sprout_releases '{' '.join(releases)}'\n"
+        f"setenv sprout_local_overlays '{' '.join(overlays)}'\n"
+        f"setenv sprout_initramfs {settings['INITRAMFS']}\n"
+    )
+    script += (Path(__file__).resolve().parent.parent / "share/sprout/boot.cmd").read_text()
+    with tempfile.TemporaryDirectory(prefix=".sprout-", dir=boot) as tmp:
+        source = Path(tmp) / "boot.cmd"
+        image = Path(tmp) / "boot.scr"
+        source.write_text(script)
+        subprocess.run(
+            ["mkimage", "-A", arch, "-T", "script", "-C", "none",
+             "-n", "Sprout native boot", "-d", str(source), str(image)],
+            check=True,
+            stdout=subprocess.DEVNULL,
+        )
+        os.replace(image, output)
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    commands = parser.add_subparsers(dest="action", required=True)
-    refresh = commands.add_parser("update", help="Refresh the EFI device-tree bundle from installed kernels")
-    refresh.add_argument("--root", type=Path, default=Path("/"))
-    refresh.add_argument("--exclude", help="Kernel release being removed")
-    refresh.add_argument("--require-entries", action="store_true")
-    bundle = commands.add_parser("dtb-fit", help="Build a DT-only FIT for a manually installed kernel")
-    bundle.add_argument("release")
-    bundle.add_argument("output", type=Path)
-    bundle.add_argument("--root", type=Path, default=Path("/"))
-    bundle.add_argument("--arch", choices=("arm", "arm64"), required=True)
-    bundle.add_argument("--match", default=".*", type=re.compile)
-    efi = commands.add_parser("efi-dtbs", help="Select the device-tree bundle for the next EFI boot")
-    efi.add_argument("--root", type=Path, default=Path("/"))
-    efi.add_argument("--esp", type=Path, help="Path to a staged EFI System Partition")
-    efi.add_argument("--select", metavar="RELEASE", help="Use an older installed kernel's device trees")
+    parser.add_argument("command", choices=["update"], nargs="?", default="update")
+    parser.add_argument("--exclude", metavar="RELEASE")
+    parser.add_argument("--root", type=Path, default=Path("/"))
+    parser.add_argument("--arch", choices=["arm", "arm64"])
     args = parser.parse_args()
+    arch = args.arch
+    if arch is None:
+        machine = subprocess.check_output(["dpkg", "--print-architecture"], text=True).strip()
+        arch = {"armel": "arm", "armhf": "arm", "arm64": "arm64"}.get(machine)
+    if arch is None:
+        parser.error("native Sprout boot supports armel, armhf and arm64")
     try:
-        if args.action == "dtb-fit":
-            build_dtb_bundle(args.root, args.release, args.output, args.arch, args.match)
-        elif args.action == "efi-dtbs":
-            update_efi_dtbs(args.root, args.esp, args.select, None)
-        elif (args.root / EFI_CONFIG).is_file() or args.require_entries:
-            update_efi_dtbs(args.root, None, None, args.exclude, args.require_entries)
-    except (OSError, ValueError, KeyError, configparser.Error, re.error, subprocess.CalledProcessError) as error:
-        sys.exit(f"sprout: {error}")
+        update(args.root, arch, args.exclude)
+    except (OSError, ValueError, subprocess.CalledProcessError) as exc:
+        parser.exit(1, f"sprout: {exc}\n")
 
 
 if __name__ == "__main__":

@@ -7,7 +7,7 @@ Standards-Version: 4.6.2
 
 Package: sprout
 Architecture: all
-Depends: ${misc:Depends}, device-tree-compiler, python3, u-boot-tools, util-linux
+Depends: ${misc:Depends}, python3, u-boot-tools
 Description: Boot assets for installed embeddedTS kernels
- Generates EFI device-tree bundles for installed kernels and refreshes
+ Generates a U-Boot Boot Standard script for installed kernel FITs and refreshes
  them after kernel installation or removal.
