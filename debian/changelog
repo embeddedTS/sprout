@@ -1,3 +1,9 @@
+sprout (0.10) unstable; urgency=medium
+
+  * Use U-Boot's legacy Hush syntax for native boot and fallback.
+
+ -- embeddedTS <support@embeddedts.com>  Wed, 09 Dec 2026 10:15:35 -0700
+
 sprout (0.9) unstable; urgency=medium
 
   * Generate native U-Boot boot scripts for installed kernel FITs.
