@@ -150,6 +150,7 @@ def update(root, arch, exclude):
         '    setenv release "${sprout_release}"\n'
         'fi\n'
     )
+    script += "setenv extension_scan no\n"
     if hooks:
         script += (templates / "dispatch.cmd").read_text().replace("@BOARDS@", " ".join(hooks))
     local_overlays = ""
