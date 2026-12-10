@@ -1,5 +1,6 @@
-if test ! -e ${devtype} ${devnum}:${distro_bootpart} "/boot/dtbs-${release}/${fdtfile}"; then
-    setenv fdtfile imx6ul-ts4100.dtb
+setenv fdtfile imx6ul-ts4100.dtb
+if test -n "${baseboard_id}" && test -e ${devtype} ${devnum}:${distro_bootpart} "/boot/dtbs-${release}/imx6ul-ts4100-${baseboard_id}.dtb"; then
+    setenv fdtfile imx6ul-ts4100-${baseboard_id}.dtb
 fi
 
 if test -e ${devtype} ${devnum}:${distro_bootpart} /boot/ts4100-fpga.vme; then
