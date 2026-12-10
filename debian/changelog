@@ -1,3 +1,9 @@
+sprout (0.13) unstable; urgency=medium
+
+  * Simplify native boot and bundle optional per-board scripts.
+
+ -- embeddedTS <support@embeddedts.com>  Wed, 09 Dec 2026 17:20:03 -0700
+
 sprout (0.12) unstable; urgency=medium
 
   * Stage versioned kernels and device trees for native Linux boot.

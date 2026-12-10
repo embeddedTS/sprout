@@ -1,0 +1,8 @@
+if test -e ${devtype} ${devnum}:${distro_bootpart} /boot/ts7970-fpga.vme; then
+    if load ${devtype} ${devnum}:${distro_bootpart} ${kernel_addr_r} /boot/ts7970-fpga.vme && fpga load 0 ${kernel_addr_r} ${filesize}; then
+        echo "Sprout: TS-7970 FPGA loaded"
+    else
+        echo "Sprout: TS-7970 FPGA SRAM load failed"
+        exit 1
+    fi
+fi

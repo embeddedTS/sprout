@@ -64,6 +64,9 @@ def stage_release(root, boot, release, arch, kernel_name):
         if not SAFE_NAME.fullmatch(asset.name) or asset.name in files:
             raise ValueError(f"Invalid or duplicate DTB filename: {asset}")
         files[asset.name] = asset
+        relative = asset.relative_to(directory)
+        if relative.parent != Path("."):
+            files[str(relative)] = asset
 
     with tempfile.TemporaryDirectory(prefix=".sprout-", dir=boot) as tmp:
         staging = Path(tmp)
@@ -84,12 +87,14 @@ def stage_release(root, boot, release, arch, kernel_name):
         dtbs = boot / f"dtbs-{release}"
         dtbs.mkdir(exist_ok=True)
         for name, asset in files.items():
-            staged = staging / name
+            staged = staging / "dtb"
+            target = dtbs / name
+            target.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(asset, staged)
-            os.replace(staged, dtbs / name)
+            os.replace(staged, target)
         os.replace(image, boot / f"{kernel_name}-{release}")
-        for staged in dtbs.iterdir():
-            if staged.suffix in (".dtb", ".dtbo") and staged.name not in files:
+        for staged in dtbs.rglob("*"):
+            if staged.suffix in (".dtb", ".dtbo") and str(staged.relative_to(dtbs)) not in files:
                 staged.unlink()
 
 
@@ -100,6 +105,16 @@ def remove_release(boot, release, kernel_name):
     dtbs = boot / f"dtbs-{release}"
     if dtbs.is_dir():
         shutil.rmtree(dtbs)
+
+
+def board_scripts(root, templates):
+    scripts = {}
+    for directory in (templates / "boards.d", root / "etc/sprout/boards.d"):
+        for script in sorted(directory.glob("*.cmd")):
+            if not SAFE_NAME.fullmatch(script.stem) or not script.is_file():
+                raise ValueError(f"Invalid board hook: {script}")
+            scripts[script.stem] = script
+    return scripts
 
 
 def update(root, arch, exclude):
@@ -127,7 +142,10 @@ def update(root, arch, exclude):
             raise ValueError(f"Unsupported overlay filename: {name}")
     for release in releases:
         stage_release(root, boot, release, arch, kernel_name)
+    templates = Path(__file__).resolve().parent.parent / "share/sprout"
+    hooks = board_scripts(root, templates)
     script = (
+        f"setenv sprout_hooks '{' '.join(hooks)}'\n"
         f"setenv sprout_default {releases[0]}\n"
         f"setenv sprout_kernel_name {kernel_name}\n"
         f"setenv sprout_boot_command {boot_command}\n"
@@ -135,15 +153,27 @@ def update(root, arch, exclude):
         f"setenv sprout_local_overlays '{' '.join(overlays)}'\n"
         f"setenv sprout_initramfs {settings['INITRAMFS']}\n"
     )
-    source_template = Path(__file__).resolve().parent.parent / "share/sprout/boot.cmd"
-    script += source_template.read_text()
+    script += (templates / "dispatch.cmd").read_text()
+    script += (templates / "boot.cmd").read_text()
     with tempfile.TemporaryDirectory(prefix=".sprout-", dir=boot) as tmp:
         source = Path(tmp) / "boot.cmd"
         manifest = Path(tmp) / "boot.its"
         image = Path(tmp) / "boot.scr"
         source.write_text(script)
-        template = source_template.with_name("boot.its").read_text()
-        manifest.write_text(template.replace("@ARCH@", arch))
+        nodes = []
+        for name, hook in hooks.items():
+            filename = f"board-{name}.cmd"
+            shutil.copyfile(hook, Path(tmp) / filename)
+            nodes.append(f"""        board-{name} {{
+            description = "{name} board hook";
+            data = /incbin/("{filename}");
+            type = "script";
+            arch = "{arch}";
+            compression = "none";
+            hash-1 {{ algo = "sha256"; }};
+        }};""")
+        template = (templates / "boot.its").read_text()
+        manifest.write_text(template.replace("@ARCH@", arch).replace("@HOOKS@", "\n".join(nodes)))
         subprocess.run(
             ["mkimage", "-f", str(manifest), str(image)],
             check=True,

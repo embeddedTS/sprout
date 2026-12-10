@@ -32,3 +32,20 @@ Kernel and initramfs package hooks also refresh the boot files.
 The firmware needs the Standard Boot script method, the FDT commands, and
 `bootz` on 32-bit Arm or `booti` on Arm64. The root filesystem and boot files
 must be on the partition found by Standard Boot.
+
+## Board scripts
+
+A board can optionally provide a U-Boot script named after `BOARD_NAME`, such
+as `TS-4900.cmd`. Sprout packs every `.cmd` from
+`/usr/share/sprout/boards.d/` and `/etc/sprout/boards.d/` into `boot.scr`.
+A local file replaces the package file for the same board. Run
+`update-sprout` after adding, changing, or removing a script.
+
+The matching script runs before Sprout tries any kernel. It can set variables
+such as `fdtfile` and return to the shared boot path, or launch Linux itself.
+Use `exit 1` to stop the boot after a required board operation fails. On boards
+with a hook Sprout reloads the FIT at `fdt_addr_r`. Keep that region intact if
+the hook needs to call another script from the FIT.
+
+The TS-4100 hook uses the firmware's `baseboardid` or reads the carrier mux
+through the FPGA. It prefers the carrier DTB when the selected kernel ships it.
