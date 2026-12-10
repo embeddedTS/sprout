@@ -4,7 +4,6 @@ if test -n "${console}"; then
     setenv bootargs "${bootargs} console=${console}"
 fi
 
-echo "Booting ${release} (${fdtfile})"
 load ${devtype} ${devnum}:${distro_bootpart} ${kernel_addr_r} "/boot/@KERNEL@-${release}" || exit 1
 load ${devtype} ${devnum}:${distro_bootpart} ${fdt_addr_r} "/boot/dtbs-${release}/${fdtfile}" || exit 1
 

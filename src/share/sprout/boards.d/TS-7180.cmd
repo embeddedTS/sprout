@@ -1,8 +1,8 @@
 if test -e ${devtype} ${devnum}:${distro_bootpart} /boot/ts7180-fpga.vme; then
     if load ${devtype} ${devnum}:${distro_bootpart} ${kernel_addr_r} /boot/ts7180-fpga.vme && fpga load 0 ${kernel_addr_r} ${filesize}; then
-        echo "Sprout: TS-7180 FPGA loaded"
+        echo "TS-7180 FPGA reloaded"
     else
-        echo "Sprout: TS-7180 FPGA SRAM load failed"
+        echo "TS-7180 FPGA SRAM load failed"
         exit 1
     fi
 fi
