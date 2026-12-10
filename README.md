@@ -45,6 +45,3 @@ such as `fdtfile` and return to the shared boot path, or launch Linux itself.
 Use `exit 1` to stop the boot after a required board operation fails. On boards
 with a hook Sprout reloads the FIT at `fdt_addr_r`. Keep that region intact if
 the hook needs to call another script from the FIT.
-
-The TS-4100 hook uses the firmware's `baseboardid` or reads the carrier mux
-through the FPGA. It prefers the carrier DTB when the selected kernel ships it.
