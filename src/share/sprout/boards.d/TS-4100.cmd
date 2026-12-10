@@ -49,6 +49,7 @@ if test -z "${baseboardid}"; then
         exit 1
     fi
 fi
-setenv sprout_dtb_fallback ${fdtfile}
-setenv fdtfile imx6ul-ts4100-${baseboardid}.dtb
+if test -e ${devtype} ${devnum}:${distro_bootpart} "/boot/dtbs-${release}/imx6ul-ts4100-${baseboardid}.dtb"; then
+    setenv fdtfile imx6ul-ts4100-${baseboardid}.dtb
+fi
 echo "Sprout: TS-4100 carrier ${baseboardid}"

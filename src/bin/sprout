@@ -145,16 +145,24 @@ def update(root, arch, exclude):
     templates = Path(__file__).resolve().parent.parent / "share/sprout"
     hooks = board_scripts(root, templates)
     script = (
-        f"setenv sprout_hooks '{' '.join(hooks)}'\n"
-        f"setenv sprout_default {releases[0]}\n"
-        f"setenv sprout_kernel_name {kernel_name}\n"
-        f"setenv sprout_boot_command {boot_command}\n"
-        f"setenv sprout_releases '{' '.join(releases)}'\n"
-        f"setenv sprout_local_overlays '{' '.join(overlays)}'\n"
-        f"setenv sprout_initramfs {settings['INITRAMFS']}\n"
+        f'setenv release {releases[0]}\n'
+        'if test -n "${sprout_release}"; then\n'
+        '    setenv release "${sprout_release}"\n'
+        'fi\n'
     )
-    script += (templates / "dispatch.cmd").read_text()
-    script += (templates / "boot.cmd").read_text()
+    if hooks:
+        script += (templates / "dispatch.cmd").read_text().replace("@BOARDS@", " ".join(hooks))
+    local_overlays = ""
+    if overlays:
+        local_overlays = (templates / "overlays.cmd").read_text().replace("@OVERLAYS@", " ".join(overlays))
+    initramfs = "setenv initrd -"
+    if settings["INITRAMFS"] == "yes":
+        initramfs = (templates / "initramfs.cmd").read_text().strip()
+    script += ((templates / "boot.cmd").read_text()
+               .replace("@KERNEL@", kernel_name)
+               .replace("@BOOT@", boot_command)
+               .replace("@LOCAL_OVERLAYS@", local_overlays.rstrip())
+               .replace("@INITRAMFS@", initramfs))
     with tempfile.TemporaryDirectory(prefix=".sprout-", dir=boot) as tmp:
         source = Path(tmp) / "boot.cmd"
         manifest = Path(tmp) / "boot.its"

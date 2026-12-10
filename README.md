@@ -21,9 +21,8 @@ setenv sprout_release 6.18.67.1-ts-tsimx6ul
 bootflow scan -b
 ```
 
-Use `saveenv` to keep the selection across reboots. If the candidate fails
-before Linux takes control, the script tries the other installed releases.
-A failure after handoff requires manual recovery.
+Use `saveenv` to keep the selection across reboots. Sprout makes one boot
+attempt per invocation. Choose another release at the U-Boot prompt if needed.
 
 Set `INITRAMFS=no` in `/etc/sprout.conf` to skip the initramfs. Run
 `update-sprout` after editing this setting or changing local overlays.
